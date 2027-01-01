@@ -5,7 +5,7 @@
 - 作者：hdusgns
 - GitHub 仓库：https://github.com/hdusgns/eggy-frame-unlock
 - 最新版本 / 下载：https://github.com/hdusgns/eggy-frame-unlock/releases/latest
-- 当前版本：**v1.5**
+- 当前版本：**v1.6**
 
 > **免责声明**：本项目仅供个人学习、研究与技术交流使用，为非官方工具。使用第三方工具修改游戏文件可能违反游戏用户协议并带来账号风险（包括但不限于限制、封禁、数据异常）；请自行评估并承担全部风险。请勿用于商业用途或二次售卖。如你是游戏版权方并认为本项目存在问题，请联系删除。
 
@@ -22,7 +22,7 @@
 
 ## 使用方法
 
-1. 下载安装 `EggFrameUnlock-v1.5.apk`（Android 8.0+，游戏需已安装并至少启动过一次，让 `Documents/script.npk` 存在）
+1. 下载安装 `EggFrameUnlock-v1.6.apk`（Android 8.0+，游戏需已安装并至少启动过一次，让 `Documents/script.npk` 存在）
 2. **首次打开**：阅读免责声明与风险提示，在输入框完整输入确认语 `我已明确风险并同意声明`，按钮才会启用
 3. **LSPosed 模式**（root，推荐）：
    - 在 LSPosed 管理器启用「蛋仔帧率破限」，作用域勾选「蛋仔派对」（`com.netease.party`）
@@ -71,7 +71,7 @@ scripts/build.ps1     Windows 构建脚本（JDK21 + build-tools 30.0.3）
 tools/                GuardTest（PatchGuard 状态机回归测试）、PipelineTest
 docs/demo/            浏览器交互原型（index.html）
 docs/UI设计讨论.md    界面设计与迭代记录
-dist/EggFrameUnlock-v1.5.apk  构建产物（Release 附件）
+dist/EggFrameUnlock-v1.6.apk  构建产物（Release 附件）
 ```
 
 ## 构建
@@ -80,7 +80,7 @@ dist/EggFrameUnlock-v1.5.apk  构建产物（Release 附件）
 
 ```powershell
 pwsh scripts\build.ps1
-# 输出：dist\EggFrameUnlock-v1.5.apk
+# 输出：dist\EggFrameUnlock-v1.6.apk
 ```
 
 签名使用本机 debug keystore（不入库）。LSPosed 现代模块元数据会写入 APK 的 `META-INF/xposed/{module.prop,java_init.list,scope.list}`。

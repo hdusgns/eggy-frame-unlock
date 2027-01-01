@@ -1,6 +1,6 @@
 # 蛋仔派对 165帧补丁 APK 构建脚本（Windows, JDK 21, build-tools 30.0.3）
 # 现代 libxposed API 模块（META-INF/xposed）+ libxposed-service + Shizuku 双通道
-# 输出 dist\EggFrameUnlock-v1.5.apk
+# 输出 dist\EggFrameUnlock-v1.6.apk
 $ErrorActionPreference = 'Stop'
 $proj = Split-Path -Parent $PSScriptRoot
 $JDK = 'D:\AndroidToolchain\jdk21\jdk-21.0.13+9'
@@ -115,7 +115,7 @@ $keystore = Join-Path $proj 'keystore\debug.keystore'
 if (-not (Test-Path $keystore)) { throw "missing keystore: $keystore" }
 $distDir = Join-Path $proj 'dist'
 if (-not (Test-Path $distDir)) { New-Item -ItemType Directory -Force -Path $distDir | Out-Null }
-$outApk = Join-Path $distDir 'EggFrameUnlock-v1.5.apk'
+$outApk = Join-Path $distDir 'EggFrameUnlock-v1.6.apk'
 if (Test-Path $outApk) { Remove-Item -Force $outApk }
 
 & $java -jar $apksignerJar sign --ks $keystore --ks-pass pass:android --key-pass pass:android `
