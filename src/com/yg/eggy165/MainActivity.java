@@ -190,6 +190,7 @@ public class MainActivity extends Activity {
     private TextView toastView;
     private Runnable hideToastRunnable;
     private FrameLayout modalOverlay;
+    private long modalOpenedAt;
     private LinearLayout modalCard;
     private TextView modalTitle, modalBody, modalCancel, modalOk;
     private Runnable pendingAction;
@@ -2358,12 +2359,7 @@ public class MainActivity extends Activity {
         modalOverlay.setVisibility(View.GONE);
         modalOverlay.setAlpha(0f);
         modalOverlay.setClickable(true);
-        modalOverlay.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                closeModal();
-            }
-        });
+        // 不在点遮罩时关闭：避免弹窗刚出现时误触/残余触摸把更新提示闪掉；只能点按钮或返回键关闭。
         root.addView(modalOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -2394,6 +2390,7 @@ public class MainActivity extends Activity {
         modalCancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (android.os.SystemClock.uptimeMillis() - modalOpenedAt < 350L) return;
                 closeModal();
             }
         });
@@ -2405,6 +2402,7 @@ public class MainActivity extends Activity {
         modalOk.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (android.os.SystemClock.uptimeMillis() - modalOpenedAt < 350L) return;
                 final Runnable cb = pendingAction;
                 closeModal();
                 if (cb != null) cb.run();
@@ -2420,7 +2418,10 @@ public class MainActivity extends Activity {
     }
 
     private void openModal(String title, String body, String okText, Runnable onOk) {
+        modalOverlay.animate().cancel();
+        modalCard.animate().cancel();
         modalGen++;
+        modalOpenedAt = android.os.SystemClock.uptimeMillis();
         pendingAction = onOk;
         modalTitle.setText(title);
         modalBody.setText(body);
