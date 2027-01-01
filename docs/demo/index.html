@@ -529,6 +529,7 @@
         </select>
       </label>
       <button id="demoNotice" class="tgl">免责声明</button>
+      <label><input type="checkbox" id="demoNewVer"> 有新版本</label>
       <button id="demoFail" class="tgl" aria-pressed="false">失败演示</button>
       <button id="demoAuto" class="tgl">自动演示</button>
       <button id="demoReset" class="tgl">重置</button>
@@ -580,6 +581,7 @@
     failDemo: false,
     noticeAck: false,
     updateChecking: false,
+    newVerDemo: false,
     timers: []
   };
 
@@ -594,7 +596,7 @@
     fpsTrigger: $('#fpsTrigger'), fpsMenu: $('#fpsMenu'), fpsNum: $('#fpsNum'), fpsValue: $('#fpsValue'), fpsOpts: $$('.fps-opt'),
     toast: $('#toast'),
     modal: $('#modal'), modalTitle: $('#modalTitle'), modalBody: $('#modalBody'), modalCancel: $('#modalCancel'), modalOk: $('#modalOk'),
-    updateLink: $('#updateLink'),
+    updateLink: $('#updateLink'), demoNewVer: $('#demoNewVer'),
     notice: $('#notice'), noticeInput: $('#noticeInput'), noticeWrap: $('#noticeWrap'), noticeBtn: $('#noticeBtn'), noticeHint: $('#noticeHint'),
     demoLsp: $('#demoLsp'), demoShi: $('#demoShi'), demoScript: $('#demoScript'), demoFail: $('#demoFail'), demoAuto: $('#demoAuto'), demoReset: $('#demoReset'), demoNotice: $('#demoNotice')
   };
@@ -974,6 +976,7 @@
     els.notice.classList.remove('open');
     els.notice.setAttribute('aria-hidden', 'true');
     toast('已确认风险提示');
+    runUpdateCheck(true);
   }
   function noticeWasAcked() {
     try { return localStorage.getItem(NOTICE_KEY) === '1'; } catch (e) { return false; }
@@ -1055,14 +1058,23 @@
     if (els.fpsTrigger.contains(ev.target) || els.fpsMenu.contains(ev.target)) return;
     setFpsOpen(false);
   });
-  els.updateLink.addEventListener('click', () => {
-    if (state.updateChecking) { toast('正在检查更新…'); return; }
+  function runUpdateCheck(silent) {
+    if (state.updateChecking) { if (!silent) toast('正在检查更新…'); return; }
     state.updateChecking = true;
-    openModal('检查更新', '正在向 GitHub 查询最新版本…', '关闭', null);
-    after(900, () => {
+    if (!silent) openModal('检查更新', '正在向 GitHub 查询最新版本…', '关闭', null);
+    after(silent ? 600 : 900, () => {
       state.updateChecking = false;
-      openModal('检查更新', '当前已是最新版本（v1.0）。', '知道了', null);
+      if (state.newVerDemo) {
+        openModal('发现新版本 v1.1', '当前版本：v1.0\n最新版本：v1.1\n\n（演示）新版本包含优化与修复。', '下载并安装', () => toast('演示：开始下载更新'));
+      } else if (!silent) {
+        openModal('检查更新', '当前已是最新版本（v1.0）。', '知道了', null);
+      }
     });
+  }
+  els.updateLink.addEventListener('click', () => runUpdateCheck(false));
+  els.demoNewVer.addEventListener('change', () => {
+    state.newVerDemo = els.demoNewVer.checked;
+    toast(state.newVerDemo ? '演示：下次打开会自动提示新版本' : '演示：已切回最新版本（静默）');
   });
   els.modalCancel.addEventListener('click', closeModal);
   els.modalOk.addEventListener('click', () => { const cb = pending; closeModal(); if (cb) cb(); });
@@ -1131,6 +1143,7 @@
   renderShi();
   renderScript();
   if (noticeWasAcked()) { state.noticeAck = true; } else { showNotice(); }
+  if (state.noticeAck) runUpdateCheck(true);
 })();
 </script>
 </body>

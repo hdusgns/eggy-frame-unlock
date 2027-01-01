@@ -283,6 +283,7 @@ public class MainActivity extends Activity {
         animateEntrance();
         refreshScriptState();
         if (!noticeAcked) showNotice();
+        if (noticeAcked) checkUpdate(true);
     }
 
     @Override
@@ -1327,9 +1328,14 @@ public class MainActivity extends Activity {
     }
 
     private void checkUpdate() {
-        if (updateChecking) { toast("正在检查更新…"); return; }
+        checkUpdate(false);
+    }
+
+    /** silent=true：启动时自动检查，已是最新或失败都静默；发现新版本仍会弹更新提示。 */
+    private void checkUpdate(final boolean silent) {
+        if (updateChecking) { if (!silent) toast("正在检查更新…"); return; }
         updateChecking = true;
-        openModal("检查更新", "正在向 GitHub 查询最新版本…", "关闭", null);
+        if (!silent) openModal("检查更新", "正在向 GitHub 查询最新版本…", "关闭", null);
         final String local = localVersionName();
         new Thread(new Runnable() {
             @Override
@@ -1391,14 +1397,14 @@ public class MainActivity extends Activity {
                                         @Override public void run() { startApkDownload(u, n, tag); }
                                     });
                                 }
-                            } else {
+                            } else if (!silent) {
                                 openModal("检查更新", "当前已是最新版本（" + local + "）。", "知道了", null);
                             }
                         }
                     });
                 } catch (final Throwable t) {
                     updateChecking = false;
-                    runOnUiThread(new Runnable() {
+                    if (!silent) runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             openModal("检查更新失败",
@@ -2296,6 +2302,7 @@ public class MainActivity extends Activity {
                 }).start();
         hideNotice();
         toast("已确认风险提示");
+        checkUpdate(true);
     }
 
     private void showNotice() {
