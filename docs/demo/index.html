@@ -74,10 +74,14 @@
   .device { position: relative; width: min(380px, 100%); height: 760px; margin: 0 auto; border-radius: 38px; background: var(--page-card); border: 1px solid var(--page-border); box-shadow: 0 24px 60px rgba(15, 27, 45, .22); overflow: hidden; }
   .app { position: relative; height: 100%; display: flex; flex-direction: column; overflow: hidden; border-radius: 37px; background: linear-gradient(180deg, var(--bg2) 0%, var(--bg) 42%); color: var(--text); }
 
-  .app-head { padding: 18px 22px 0; }
-  .app-title { display: flex; align-items: center; gap: 11px; }
+  .app-head { padding: 18px 22px 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .app-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
   .app-icon { width: 36px; height: 36px; border-radius: 11px; background: var(--tonal); flex: none; overflow: hidden; }
-  .app-head h2 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.2px; }
+  .app-head h2 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.2px; white-space: nowrap; }
+  .head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+  .head-link { display: inline-flex; align-items: center; justify-content: center; height: 34px; min-width: 34px; padding: 0 7px; border-radius: 10px; color: var(--muted); text-decoration: none; font-size: 12.5px; font-weight: 700; cursor: pointer; transition: background .18s var(--ease-out), transform .18s var(--spring); -webkit-tap-highlight-color: transparent; }
+  .head-link:active { transform: scale(.9); background: var(--accent-soft); }
+  .head-link svg { width: 22px; height: 22px; display: block; fill: currentColor; }
 
   .tabbar { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 14px 22px 0; padding: 4px; border-radius: 999px; background: var(--tonal); flex: none; }
   .tab { height: 38px; border-radius: 999px; font-size: 14px; font-weight: 700; color: var(--muted); }
@@ -351,6 +355,10 @@
           <span class="app-icon" aria-hidden="true"><img src="../../src/res/mipmap-xxxhdpi/ic_launcher.png" alt=""></span>
           <div><h2>蛋仔帧率破限</h2></div>
         </div>
+        <div class="head-actions">
+          <a class="head-link" href="https://github.com/hdusgns/eggy-frame-unlock" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="GitHub 仓库"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
+          <a class="head-link" href="https://github.com/hdusgns/eggy-frame-unlock/releases/latest" target="_blank" rel="noopener">检查更新</a>
+        </div>
       </header>
 
       <div class="tabbar" role="tablist" aria-label="权限方式">
@@ -374,13 +382,6 @@
               <button class="btn" id="lspBtn"><span id="lspBtnText">去 LSPosed 勾选作用域</span></button>
             </div>
             <div class="card mini"><span class="mini-label">作用范围</span><span class="mini-val">仅蛋仔派对</span></div>
-            <div class="repo-links">
-              <a class="repo-link" href="https://github.com/hdusgns/eggy-frame-unlock" target="_blank" rel="noopener">GitHub 仓库</a>
-              <span class="repo-dot">·</span>
-              <a class="repo-link" href="https://github.com/hdusgns" target="_blank" rel="noopener">作者 hdusgns</a>
-              <span class="repo-dot">·</span>
-              <a class="repo-link" href="https://github.com/hdusgns/eggy-frame-unlock/releases/latest" target="_blank" rel="noopener">检查更新</a>
-            </div>
           </section>
 
           <!-- 权限窗口 B：Shizuku -->
@@ -453,14 +454,6 @@
             </div>
           </div>
         </section>
-
-        <div class="repo-links">
-          <a class="repo-link" href="https://github.com/hdusgns/eggy-frame-unlock" target="_blank" rel="noopener">GitHub 仓库</a>
-          <span class="repo-dot">·</span>
-          <a class="repo-link" href="https://github.com/hdusgns" target="_blank" rel="noopener">作者 hdusgns</a>
-          <span class="repo-dot">·</span>
-          <a class="repo-link" href="https://github.com/hdusgns/eggy-frame-unlock/releases/latest" target="_blank" rel="noopener">检查更新</a>
-        </div>
 
       </div>
 

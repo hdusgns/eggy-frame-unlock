@@ -72,7 +72,6 @@ public class MainActivity extends Activity {
     private static final String GAME_PKG = "com.netease.party";
     private static final String LSPOSED_PKG = "org.lsposed.manager";
     private static final String REPO_URL = "https://github.com/hdusgns/eggy-frame-unlock";
-    private static final String AUTHOR_URL = "https://github.com/hdusgns";
     private static final String RELEASES_URL = REPO_URL + "/releases/latest";
 
     // 色板（浅蓝）
@@ -476,7 +475,6 @@ public class MainActivity extends Activity {
         content.addView(permGrid, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 14, 0, 0));
         scriptCard = buildScriptCard();
         content.addView(scriptCard, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
-        content.addView(buildLinks(), lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 14, 0, 0));
 
         buildModal();
         buildToast();
@@ -496,7 +494,46 @@ public class MainActivity extends Activity {
         icon.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
         headerView.addView(icon);
         TextView title = tv("蛋仔帧率破限", 17f, true, C_TEXT);
-        headerView.addView(title, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 11, 0, 0, 0));
+        headerView.addView(title, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 11, 0, 0, 0));
+        ((LinearLayout.LayoutParams) title.getLayoutParams()).weight = 1f;
+
+        // 右上角：GitHub 图标（打开仓库）+ 检查更新
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView gh = new ImageView(this);
+        int ghRes = getResources().getIdentifier("ic_github", "drawable", getPackageName());
+        if (ghRes != 0) gh.setImageResource(ghRes);
+        gh.setColorFilter(C_MUTED);
+        gh.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        gh.setPadding(dp(7), dp(7), dp(7), dp(7));
+        gh.setContentDescription("GitHub 仓库");
+        gh.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
+        attachPress(gh, 0.9f, false);
+        gh.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openUrl(REPO_URL);
+            }
+        });
+        actions.addView(gh);
+
+        TextView checkUpdate = tv("检查更新", 12.5f, true, C_MUTED);
+        checkUpdate.setGravity(Gravity.CENTER);
+        checkUpdate.setPadding(dp(8), dp(6), dp(4), dp(6));
+        checkUpdate.setClickable(true);
+        checkUpdate.setFocusable(true);
+        attachPress(checkUpdate, 0.92f, false);
+        checkUpdate.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openUrl(RELEASES_URL);
+            }
+        });
+        actions.addView(checkUpdate);
+        headerView.addView(actions, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return headerView;
     }
 
@@ -578,7 +615,6 @@ public class MainActivity extends Activity {
 
         LinearLayout mini = miniCard("作用范围", tv("仅蛋仔派对", 14f, true, C_TEXT));
         panel.addView(mini, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
-        panel.addView(buildLinks(), lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 2, 0, 0));
         return panel;
     }
 
@@ -1225,38 +1261,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------------------------------------------------------- 仓库 / 作者 / 更新链接
-
-    private LinearLayout buildLinks() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
-        row.addView(linkItem("GitHub 仓库", REPO_URL));
-        row.addView(dotSep());
-        row.addView(linkItem("作者 hdusgns", AUTHOR_URL));
-        row.addView(dotSep());
-        row.addView(linkItem("检查更新", RELEASES_URL));
-        return row;
-    }
-
-    private TextView linkItem(String text, final String url) {
-        TextView t = tv(text, 12.5f, true, C_ACCENT);
-        t.setClickable(true);
-        t.setFocusable(true);
-        t.setPadding(dp(6), dp(6), dp(6), dp(6));
-        attachPress(t, 0.95f, false);
-        t.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openUrl(url);
-            }
-        });
-        return t;
-    }
-
-    private TextView dotSep() {
-        return tv("·", 12.5f, true, C_FAINT);
-    }
+    // ---------------------------------------------------------------- 打开链接
 
     private void openUrl(String url) {
         try {
