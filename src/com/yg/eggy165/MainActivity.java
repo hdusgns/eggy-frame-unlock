@@ -1,5 +1,7 @@
 package com.yg.eggy165;
 
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.BroadcastReceiver;
@@ -26,6 +28,8 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -51,6 +55,9 @@ import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import com.whale.eggy120.PatchPipeline;
 import com.yg.eggy165.backend.LspBridge;
@@ -119,7 +126,7 @@ public class MainActivity extends Activity {
     // 首次启动免责声明
     private static final String NOTICE_PREF = "eggy165_prefs";
     private static final String NOTICE_KEY = "notice_ack_v1";
-    private static final String NOTICE_PHRASE = "我已明确风险并同意声明";
+    private static final String NOTICE_PHRASE = "我已知风险并阅读声明";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Interpolator EMPH = new PathInterpolator(0.2f, 0.9f, 0.25f, 1f);
@@ -140,6 +147,18 @@ public class MainActivity extends Activity {
 
     private ScriptManager.State lastState;
     private boolean lspFallback = false;
+    private LspBridge.ActualState lspActual;
+    private boolean lspPreparing = false;
+    private long loadRequestedAt = 0L;
+    private boolean awaitingLoadResult = false;
+    private boolean loadCompletionPending = false;
+    private boolean loadCompletionAnimating = false;
+    private long lastHandledResultAt = 0L;
+    private String loadResultMsg = "";
+    private int loadResultFps = 0;
+    private boolean restartPromptActive = false;
+    private int restartCountdown = 0;
+    private boolean activityResumed = false;
 
     private boolean shiAuthorized = false;
     private boolean shiRequesting = false;
@@ -147,6 +166,11 @@ public class MainActivity extends Activity {
 
     private int currentTab = 0; // 0 LSPosed, 1 Shizuku
     private int tabToken = 0;
+    private boolean userPickedTab = false;
+    private final WeakHashMap<TextView, Boolean> scriptBtnEnabledStyle = new WeakHashMap<TextView, Boolean>();
+    private final WeakHashMap<TextView, ValueAnimator> scriptBtnAnimators = new WeakHashMap<TextView, ValueAnimator>();
+    private Vibrator vibrator;
+    private long lastHapticAt = 0L;
 
     // ---------------------------------------------------------------- Views
 
@@ -167,7 +191,7 @@ public class MainActivity extends Activity {
     private TextView shiText, shiSub, shiBtn, shiAuthVal;
 
     // 脚本卡
-    private TextView smStatus, smDetail;
+    private TextView smStatus, smDetail, smHeadState;
     private LinearLayout smProgress;
     private FrameLayout smTrack;
     private View smFill, smShimmer;
@@ -182,6 +206,7 @@ public class MainActivity extends Activity {
     private ChevronView fpsChevron;
     private PopupWindow fpsPopup;
     private LinearLayout fpsMenu;
+    private ScrollView fpsScroll;
     private final List<FpsOption> fpsOpts = new ArrayList<FpsOption>();
     private boolean dropdownOpen = false;
     private boolean triggerUiOpen = false;
@@ -194,6 +219,8 @@ public class MainActivity extends Activity {
     private long modalOpenedAt;
     private LinearLayout modalCard;
     private TextView modalTitle, modalBody, modalCancel, modalOk;
+    private LinearLayout modalStatusList;
+    private int statusRowsToken = 0;
     private Runnable pendingAction;
     private int modalGen = 0;
 
@@ -214,11 +241,20 @@ public class MainActivity extends Activity {
 
     // 首次启动免责声明
     private FrameLayout noticeOverlay;
+    private ScrollView noticeScroll;
     private LinearLayout noticeCard;
     private EditText noticeInput;
+    private NoticeBoxesView noticeBoxes;
     private FrameLayout noticeInputBox;
     private int noticeLastLen = -1;
     private boolean noticeWasReady = false;
+    private boolean noticeTrimming = false;
+    private final Runnable noticeReadyCheck = new Runnable() {
+        @Override
+        public void run() {
+            if (!noticeTrimming) updateNoticeReady();
+        }
+    };
     private TextView noticeBtn, noticeHint;
     private boolean noticeAcked = false;
 
@@ -235,7 +271,44 @@ public class MainActivity extends Activity {
                             shiRequesting = false;
                             refreshShizuku();
                             updateShiUi();
+                            autoPickDefaultTab();
+                            setScriptButtonsEnabled(!scriptBusy);
+                            refreshScriptState();
                             toast(grantResult == PackageManager.PERMISSION_GRANTED ? "Shizuku 已授权" : "授权被拒绝");
+                        }
+                    });
+                }
+            };
+
+    /** Shizuku 的 binder 由 ShizukuProvider 异步交付：就绪后重新判定默认 Tab（Shizuku 优先）。 */
+    private final Shizuku.OnBinderReceivedListener shiBinderReceivedListener =
+            new Shizuku.OnBinderReceivedListener() {
+                @Override
+                public void onBinderReceived() {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            refreshShizuku();
+                            updateShiUi();
+                            autoPickDefaultTab();
+                            setScriptButtonsEnabled(!scriptBusy);
+                            refreshScriptState();
+                        }
+                    });
+                }
+            };
+
+    private final Shizuku.OnBinderDeadListener shiBinderDeadListener =
+            new Shizuku.OnBinderDeadListener() {
+                @Override
+                public void onBinderDead() {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            refreshShizuku();
+                            updateShiUi();
+                            autoPickDefaultTab();
+                            setScriptButtonsEnabled(!scriptBusy);
                         }
                     });
                 }
@@ -259,6 +332,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         Window w = getWindow();
         w.setStatusBarColor(C_BG2);
         w.setNavigationBarColor(C_BG);
@@ -269,6 +343,8 @@ public class MainActivity extends Activity {
         loadNoticeAck();
         try {
             Shizuku.addRequestPermissionResultListener(permListener);
+            Shizuku.addBinderReceivedListenerSticky(shiBinderReceivedListener);
+            Shizuku.addBinderDeadListener(shiBinderDeadListener);
         } catch (Throwable ignored) {
         }
         LspBridge.setListener(new LspBridge.Listener() {
@@ -278,15 +354,31 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         updateLspUi();
+                        autoPickDefaultTab();
+                        setScriptButtonsEnabled(!scriptBusy);
                         refreshScriptState();
                     }
                 });
             }
         });
+        com.yg.eggy165.backend.ScriptStateReceiver.setListener(
+                new com.yg.eggy165.backend.ScriptStateReceiver.Listener() {
+                    @Override
+                    public void onScriptStateReceived() {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!scriptBusy) refreshScriptState();
+                                handleLspCommandResult();
+                            }
+                        });
+                    }
+                });
         refreshShizuku();
         updateLspUi();
         updateShiUi();
-        setTab(0, true);
+        setTab(defaultTabIndex(), true);
+        setScriptButtonsEnabled(!scriptBusy);
         syncFpsSelectionUi(false, -1);
         showScriptStatus("检查中…", "正在读取脚本状态", C_MUTED, false);
         animateEntrance();
@@ -298,15 +390,20 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         refreshShizuku();
         updateLspUi();
         updateShiUi();
+        autoPickDefaultTab();
+        setScriptButtonsEnabled(!scriptBusy);
         if (pendingInstallApk != null && canInstallPackages()) {
             File waiting = pendingInstallApk;
             pendingInstallApk = null;
             launchInstaller(waiting);
         }
         if (!scriptBusy) refreshScriptState();
+        handleLspCommandResult();
+        if (loadCompletionPending && activityResumed) showLoadCompletionProgress();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -319,12 +416,21 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        activityResumed = false;
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         try {
             Shizuku.removeRequestPermissionResultListener(permListener);
+            Shizuku.removeBinderReceivedListener(shiBinderReceivedListener);
+            Shizuku.removeBinderDeadListener(shiBinderDeadListener);
         } catch (Throwable ignored) {
         }
         LspBridge.setListener(null);
+        com.yg.eggy165.backend.ScriptStateReceiver.setListener(null);
         unregisterDownloadReceiver();
         if (fpsPopup != null) {
             try { fpsPopup.dismiss(); } catch (Throwable ignored) {}
@@ -448,6 +554,7 @@ public class MainActivity extends Activity {
             public boolean onTouch(View view, MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
+                        buzz(6);
                         view.animate().cancel();
                         view.animate().scaleX(scale).scaleY(scale).setDuration(110).setInterpolator(EMPH).start();
                         if (dim) view.animate().alpha(0.92f).setDuration(110).start();
@@ -491,6 +598,42 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // ================================================================ 振动反馈
+
+    /** 全局统一的轻震反馈（按钮/触摸 6ms，滚动 3ms，45ms 节流避免连点叠震） */
+    private void buzz(int ms) {
+        try {
+            if (vibrator == null) vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator == null || !vibrator.hasVibrator()) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - lastHapticAt < 45) return;
+            lastHapticAt = now;
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vibrator.vibrate(ms);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 任何落在本界面上的按下（按钮、输入框、遮罩、开始滑动）都给一次轻震；弹窗选项另有 attachPress 的 buzz */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) buzz(6);
+        return super.dispatchTouchEvent(ev);
+    }
+
+    /** 页面或下拉列表滑动时，每滚过约 12dp 轻震一下（节流 45ms） */
+    private void attachScrollHaptics(ScrollView sv) {
+        sv.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
+                if (Math.abs(scrollY - oldScrollY) >= dp(12)) buzz(3);
+            }
+        });
+    }
+
     // ================================================================ 界面搭建
 
     private void buildUi() {
@@ -501,6 +644,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
+        attachScrollHaptics(scroll);
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -600,6 +744,7 @@ public class MainActivity extends Activity {
         t.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                userPickedTab = true;
                 if (currentTab != index) setTab(index, false);
             }
         });
@@ -643,7 +788,7 @@ public class MainActivity extends Activity {
         top.addView(col, lpm(0, ViewGroup.LayoutParams.WRAP_CONTENT, 12, 0, 0, 0));
         ((LinearLayout.LayoutParams) col.getLayoutParams()).weight = 1f;
         state.addView(top);
-        lspBtn = mkButton("去 LSPosed 勾选作用域", true);
+        lspBtn = mkButton("启用模块", true);
         state.addView(lspBtn, lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(50), 0, 16, 0, 0));
         lspBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -716,6 +861,14 @@ public class MainActivity extends Activity {
         head.addView(info, new LinearLayout.LayoutParams(dp(18), dp(18)));
         TextView title = tv("帧率", 15f, true, C_TEXT);
         head.addView(title, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0));
+        View headFlex = new View(this);
+        head.addView(headFlex, new LinearLayout.LayoutParams(0, 1, 1f));
+        smHeadState = tv("检查中", 12f, true, C_MUTED);
+        smHeadState.setPadding(dp(9), dp(3), dp(9), dp(3));
+        smHeadState.setGravity(Gravity.CENTER);
+        smHeadState.setBackground(bg(C_TONAL, 999, 0));
+        head.addView(smHeadState, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.addView(head);
 
         smStatus = tv("检查中…", 16f, true, C_MUTED);
@@ -931,10 +1084,25 @@ public class MainActivity extends Activity {
         if (fpsMenu != null) return;
         fpsMenu = new LinearLayout(this);
         fpsMenu.setOrientation(LinearLayout.VERTICAL);
-        fpsMenu.setBackground(bg(C_CARD, 20, C_BORDER));
-        fpsMenu.setElevation(dpF(12));
+        fpsMenu.setBackgroundColor(Color.TRANSPARENT);
         fpsMenu.setPadding(dp(7), dp(7), dp(7), dp(7));
         fpsMenu.setClipToPadding(false);
+        // 外层 ScrollView 负责圆角卡片背景 + 滚动；一次最多显示 3 个选项，其余滑动查看
+        fpsScroll = new ScrollView(this);
+        fpsScroll.setBackground(bg(C_CARD, 20, C_BORDER));
+        fpsScroll.setElevation(dpF(12));
+        // 常驻细滚动条 + 上下渐隐边缘：明确提示下面还有选项（同时下方会露出下一项的一小截）
+        fpsScroll.setVerticalScrollBarEnabled(true);
+        fpsScroll.setScrollbarFadingEnabled(false);
+        fpsScroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+        fpsScroll.setVerticalFadingEdgeEnabled(true);
+        fpsScroll.setFadingEdgeLength(dp(14));
+        fpsScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        fpsScroll.setClipToOutline(true);
+        attachScrollHaptics(fpsScroll);
+        fpsMenu.setLayoutParams(new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        fpsScroll.addView(fpsMenu);
         fpsOpts.clear();
         for (int i = 0; i < FPS_OPTIONS.length; i++) {
             final FpsOption o = new FpsOption(FPS_OPTIONS[i]);
@@ -973,12 +1141,12 @@ public class MainActivity extends Activity {
             });
             fpsOpts.add(o);
         }
-        fpsPopup = new PopupWindow(fpsMenu,
+        fpsPopup = new PopupWindow(fpsScroll,
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         fpsPopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         fpsPopup.setOutsideTouchable(true);
         fpsPopup.setFocusable(true);
-        fpsPopup.setElevation(dpF(10));
+        fpsPopup.setElevation(0f);
         fpsPopup.setAnimationStyle(0);
         fpsPopup.setOnDismissListener(new PopupWindow.OnDismissListener() {
             @Override
@@ -998,12 +1166,15 @@ public class MainActivity extends Activity {
         dropdownOpen = true;
         syncOptionVisuals(false, -1);
         fpsPopup.setWidth(fpsTrigger.getWidth());
-        fpsMenu.setAlpha(0f);
-        fpsMenu.setTranslationY(dpF(-10));
-        fpsMenu.setScaleX(0.94f);
-        fpsMenu.setScaleY(0.94f);
-        fpsMenu.setPivotX(fpsTrigger.getWidth() / 2f);
-        fpsMenu.setPivotY(0f);
+        // 3 个完整选项 + 14dp 露出下一项的一截作为可滚动提示
+        final int menuMaxH = dp(7) * 2 + dp(47) * 3 + dp(3) * 2 + dp(14);
+        fpsPopup.setHeight(FPS_OPTIONS.length > 3 ? menuMaxH : ViewGroup.LayoutParams.WRAP_CONTENT);
+        fpsScroll.setAlpha(0f);
+        fpsScroll.setTranslationY(dpF(-10));
+        fpsScroll.setScaleX(0.94f);
+        fpsScroll.setScaleY(0.94f);
+        fpsScroll.setPivotX(fpsTrigger.getWidth() / 2f);
+        fpsScroll.setPivotY(0f);
         for (int i = 0; i < fpsOpts.size(); i++) {
             View row = fpsOpts.get(i).row;
             row.setAlpha(0f);
@@ -1012,11 +1183,17 @@ public class MainActivity extends Activity {
             row.setScaleY(0.98f);
         }
         fpsPopup.showAsDropDown(fpsTrigger, 0, dp(8));
-        fpsMenu.post(new Runnable() {
+        fpsScroll.post(new Runnable() {
             @Override
             public void run() {
                 if (!dropdownOpen) return;
-                fpsMenu.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                int selIdx = 0;
+                for (int i = 0; i < FPS_OPTIONS.length; i++) {
+                    if (FPS_OPTIONS[i] == selectedFps) { selIdx = i; break; }
+                }
+                int maxScroll = Math.max(0, fpsMenu.getHeight() - fpsScroll.getHeight());
+                fpsScroll.scrollTo(0, selIdx >= 3 ? maxScroll : 0);
+                fpsScroll.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
                         .setDuration(360).setInterpolator(SPRING).start();
                 for (int i = 0; i < fpsOpts.size(); i++) {
                     View row = fpsOpts.get(i).row;
@@ -1038,8 +1215,8 @@ public class MainActivity extends Activity {
         applyTriggerClosed();
         if (fpsPopup == null || !fpsPopup.isShowing()) return;
         if (animate) {
-            fpsMenu.animate().cancel();
-            fpsMenu.animate().alpha(0f).translationY(dpF(-8)).scaleX(0.96f).scaleY(0.96f)
+            fpsScroll.animate().cancel();
+            fpsScroll.animate().alpha(0f).translationY(dpF(-8)).scaleX(0.96f).scaleY(0.96f)
                     .setDuration(150).setInterpolator(EMPH)
                     .withEndAction(new Runnable() {
                         @Override
@@ -1191,8 +1368,18 @@ public class MainActivity extends Activity {
         if (lspText == null) return;
         LspBridge.Status st = LspBridge.snapshot();
         boolean active = st.serviceBound && st.scopeOk;
-        String text = active ? "已生效" : "未生效";
-        String btnText = active ? "打开蛋仔派对" : "去 LSPosed 勾选作用域";
+        String text;
+        String btnText;
+        if (active) {
+            text = "已生效";
+            btnText = "打开蛋仔派对";
+        } else if (st.serviceBound) {
+            text = "未授权作用域";
+            btnText = "请求作用域";
+        } else {
+            text = "模块未启用";
+            btnText = "启用模块";
+        }
         swapText(lspText, text);
         swapText(lspBtn, btnText);
         lspSub.setVisibility(View.GONE);
@@ -1232,6 +1419,9 @@ public class MainActivity extends Activity {
                         lspRequesting = false;
                         toast(message == null ? (ok ? "作用域已添加" : "作用域请求失败") : message);
                         updateLspUi();
+                        autoPickDefaultTab();
+                        setScriptButtonsEnabled(!scriptBusy);
+                        refreshScriptState();
                     }
                 });
             }
@@ -1288,6 +1478,9 @@ public class MainActivity extends Activity {
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                 refreshShizuku();
                 updateShiUi();
+                autoPickDefaultTab();
+                setScriptButtonsEnabled(!scriptBusy);
+                refreshScriptState();
                 return;
             }
             shiRequesting = true;
@@ -1307,7 +1500,7 @@ public class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable t) {
-            return "1.6";
+            return "1.7";
         }
     }
 
@@ -1453,7 +1646,7 @@ public class MainActivity extends Activity {
             req.setTitle("蛋仔帧率破限 " + tag);
             req.setDescription("正在下载应用更新");
             req.setMimeType("application/vnd.android.package-archive");
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN);
             req.setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_DOWNLOADS, safeName);
             pendingApkName = safeName;
             pendingDownloadId = dm.enqueue(req);
@@ -1701,6 +1894,24 @@ public class MainActivity extends Activity {
         return lsp.serviceBound && lsp.scopeOk;
     }
 
+    /** 只要 LSPosed 已生效或 Shizuku 已授权，就允许操作脚本；两者都有时优先 Shizuku。 */
+    private boolean hasPermission() {
+        return shiAuthorized || isLspActive();
+    }
+
+    private int defaultTabIndex() {
+        if (shiAuthorized) return 1;
+        if (isLspActive()) return 0;
+        return 0;
+    }
+
+    /** 首次打开（以及确认免责声明后）按当前权限挑默认 Tab；用户手动点过 Tab 后不再抢焦点。 */
+    private void autoPickDefaultTab() {
+        if (userPickedTab) return;
+        int target = defaultTabIndex();
+        if (currentTab != target) setTab(target, false);
+    }
+
     // ================================================================ 脚本状态 / 操作
 
     private void showScriptStatus(String status, String detail, int color, boolean animate) {
@@ -1712,6 +1923,42 @@ public class MainActivity extends Activity {
             smDetail.setText(detail);
         }
         smStatus.setTextColor(color);
+        updateHeadState(status, color);
+    }
+
+    /** 帧率标题行右侧的当前脚本状态（如 165 帧 / 原版 / 检查中 / 需修复 / 未知）。 */
+    private void updateHeadState(String status, int color) {
+        if (smHeadState == null || status == null) return;
+        String head;
+        int fi = status.indexOf('帧');
+        if (status.contains("补丁版") && fi > 0) {
+            head = status.substring(0, fi + 1);
+        } else if (status.startsWith("原版")) {
+            head = "原版";
+        } else if (status.startsWith("尚未建立账本")) {
+            head = "原版·未记账";
+        } else if (status.startsWith("检查中")) {
+            head = "检查中";
+        } else if (status.startsWith("载入中")) {
+            head = "载入中";
+        } else if (status.startsWith("恢复中")) {
+            head = "恢复中";
+        } else if (status.startsWith("已发送指令")) {
+            head = "待执行";
+        } else if (status.startsWith("需要修复")) {
+            head = "需修复";
+        } else if (status.startsWith("未找到")) {
+            head = "未找到";
+        } else if (status.startsWith("由 LSPosed")) {
+            // 授权方式不是帧状态；拿不到真实脚本状态时只能显示未知
+            head = "未知";
+        } else if (status.startsWith("未知")) {
+            head = "未知";
+        } else {
+            head = status.length() <= 8 ? status : "未知";
+        }
+        smHeadState.setText(head);
+        smHeadState.setTextColor(color);
     }
 
     private void refreshScriptState() {
@@ -1730,10 +1977,13 @@ public class MainActivity extends Activity {
                         if (!st.canRead && lspActive) {
                             lspFallback = true;
                             lastState = null;
+                            // App 读不到蛋仔数据目录，只能用蛋仔进程里的模块回报的真实脚本状态
+                            lspActual = LspBridge.readActualState(MainActivity.this);
                             applyScriptModelToViews(true);
                             return;
                         }
                         lspFallback = false;
+                        lspActual = null;
                         lastState = st;
                         if (st.patched && st.fps > 0 && st.fps != selectedFps) {
                             selectedFps = st.fps;
@@ -1748,9 +1998,20 @@ public class MainActivity extends Activity {
 
     private void applyScriptModelToViews(boolean animate) {
         if (lspFallback && lastState == null) {
-            showScriptStatus("由 LSPosed 模块管理",
-                    "点「载入」后打开蛋仔，由模块在蛋仔进程里执行，不需要 root / Shizuku",
-                    C_ACCENT, animate);
+            LspBridge.ActualState a = lspActual;
+            if (a != null && a.fps > 0) {
+                showScriptStatus(a.fps + " 帧补丁版",
+                        "由 LSPosed 模块回报 · 当前实际载入 " + a.fps + " 帧",
+                        C_ACCENT, animate);
+            } else if (a != null && a.fps == 0) {
+                showScriptStatus("原版",
+                        "由 LSPosed 模块回报 · 当前为原版脚本，可载入 " + selectedFps + " 帧",
+                        C_OK, animate);
+            } else {
+                showScriptStatus("未知（等待模块回报）",
+                        "请更新 APK 后重开一次蛋仔，由模块确认当前脚本状态",
+                        C_MUTED, animate);
+            }
             setScriptButtonsEnabled(!scriptBusy);
             return;
         }
@@ -1799,21 +2060,74 @@ public class MainActivity extends Activity {
         setScriptButtonsEnabled(!scriptBusy);
     }
 
-    private void applyButtonEnabled(TextView btn, boolean enabled) {
+    private void applyButtonEnabled(final TextView btn, final boolean enabled, final boolean primary) {
         if (btn == null) return;
+        Boolean last = scriptBtnEnabledStyle.get(btn);
+        boolean changed = last == null || last.booleanValue() != enabled;
         btn.setEnabled(enabled);
-        btn.setAlpha(enabled ? 1f : 0.45f);
+        if (!changed) return;
+        scriptBtnEnabledStyle.put(btn, enabled);
+
+        final int toText = enabled ? (primary ? C_ACCENT_FG : C_ACCENT) : C_MUTED;
+        final int toBg = enabled ? (primary ? C_ACCENT : C_TONAL) : C_BG2;
+        final int toStroke = enabled ? (primary ? 0 : C_BORDER) : C_BORDER;
+
+        ValueAnimator old = scriptBtnAnimators.get(btn);
+        if (old != null) { try { old.cancel(); } catch (Throwable ignored) {} }
+
+        if (last == null) {
+            btn.setTextColor(toText);
+            btn.setBackground(bg(toBg, 12, toStroke));
+            btn.setAlpha(enabled ? 1f : 0.55f);
+            btn.setScaleX(enabled ? 1f : 0.985f);
+            btn.setScaleY(enabled ? 1f : 0.985f);
+            return;
+        }
+
+        final int fromText = btn.getCurrentTextColor();
+        final int fromBg = buttonBgColor(btn, toBg);
+        final GradientDrawable target = bg(toBg, 12, toStroke);
+        btn.setBackground(target);
+        btn.animate().cancel();
+        btn.animate().alpha(enabled ? 1f : 0.55f)
+                .scaleX(enabled ? 1f : 0.985f)
+                .scaleY(enabled ? 1f : 0.985f)
+                .setDuration(enabled ? 260 : 300)
+                .setInterpolator(EMPH).start();
+
+        final ArgbEvaluator ev = new ArgbEvaluator();
+        ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
+        va.setDuration(260);
+        va.setInterpolator(EMPH);
+        va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator a) {
+                float f = a.getAnimatedFraction();
+                target.setColor((Integer) ev.evaluate(f, fromBg, toBg));
+                btn.setTextColor((Integer) ev.evaluate(f, fromText, toText));
+            }
+        });
+        scriptBtnAnimators.put(btn, va);
+        va.start();
+    }
+
+    private int buttonBgColor(TextView btn, int fallback) {
+        try {
+            Drawable d = btn.getBackground();
+            if (d instanceof GradientDrawable) {
+                ColorStateList c = ((GradientDrawable) d).getColor();
+                if (c != null) return c.getDefaultColor();
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
     }
 
     private void setScriptButtonsEnabled(boolean enabled) {
-        boolean lsp = isLspActive();
-        boolean allowed = enabled && !scriptBusy && !ScriptManager.isRunning() && !PatchFlow.isRunning();
-        boolean fallback = lspFallback && lastState == null;
-        boolean ready = lastState != null && lastState.canRead;
-        boolean load = allowed && (lsp || fallback || (ready && lastState.canLoad));
-        boolean restore = allowed && (lsp || fallback || (ready && lastState.canRestore));
-        applyButtonEnabled(smLoadBtn, load);
-        applyButtonEnabled(smRestoreBtn, restore);
+        boolean allowed = enabled && hasPermission() && !scriptBusy
+                && !ScriptManager.isRunning() && !PatchFlow.isRunning();
+        applyButtonEnabled(smLoadBtn, allowed, true);
+        applyButtonEnabled(smRestoreBtn, allowed, false);
     }
 
     private void onScriptLoadClicked() {
@@ -1821,10 +2135,13 @@ public class MainActivity extends Activity {
             toast("已有脚本任务在运行");
             return;
         }
+        if (!hasPermission()) {
+            toast("需要先让 LSPosed 生效或授权 Shizuku");
+            return;
+        }
         final int fps = selectedFps;
-        openModal("载入 " + fps + " 帧补丁？",
-                "会强制停止蛋仔（对局中会掉线）。首次载入会在同目录保存两份原版备份（.eggy_frame_unlock_orig / .eggy_frame_unlock_prev）并建立校验账本；"
-                        + "之后会先校验账本与备份一致，再改用原版备份重新打补丁。账本或备份丢失、脚本与账本对不上时不会写入，需要先修复客户端。",
+        openStatusModal("载入 " + fps + " 帧补丁？",
+                buildLoadStatusRows(fps, currentDialogInfo()),
                 "载入", new Runnable() {
                     @Override
                     public void run() {
@@ -1836,6 +2153,15 @@ public class MainActivity extends Activity {
     private void onScriptRestoreClicked() {
         if (scriptBusy || ScriptManager.isRunning() || PatchFlow.isRunning()) {
             toast("已有脚本任务在运行");
+            return;
+        }
+        if (!hasPermission()) {
+            toast("需要先让 LSPosed 生效或授权 Shizuku");
+            return;
+        }
+        if (lastState != null && lastState.canRead && !lastState.patched
+                && (lastState.verdict == ScriptStore.C_ORIGINAL || lastState.verdict == ScriptStore.C_BASE_NEW_VERSION)) {
+            toast("当前已是原版脚本，无需恢复");
             return;
         }
         if (!isLspActive()) {
@@ -1856,8 +2182,8 @@ public class MainActivity extends Activity {
                 return;
             }
         }
-        openModal("恢复原版脚本？",
-                "会强制停止蛋仔，校验通过后把 .eggy_frame_unlock_orig 原版备份写回 script.npk，并清除补丁缓存标记。",
+        openStatusModal("恢复原版脚本？",
+                buildRestoreStatusRows(currentDialogInfo()),
                 "恢复", new Runnable() {
                     @Override
                     public void run() {
@@ -1866,24 +2192,374 @@ public class MainActivity extends Activity {
                 });
     }
 
+    private static final class DialogInfo {
+        boolean known;
+        int verdict = -1;
+        boolean stateValid;
+        boolean backupValid;
+        boolean auxStale;
+        int fps;
+    }
+
+    /** 当前账本/备份/脚本状态：Shizuku 路径读本地检查，LSPosed 路径用模块广播回来的检查结果。 */
+    private DialogInfo currentDialogInfo() {
+        DialogInfo info = new DialogInfo();
+        if (lastState != null && lastState.canRead) {
+            info.known = true;
+            info.verdict = lastState.verdict;
+            info.stateValid = lastState.hasLedger;
+            info.backupValid = lastState.backupValid;
+            info.auxStale = lastState.auxStale;
+            info.fps = lastState.fps;
+            return info;
+        }
+        LspBridge.ActualState a = LspBridge.readActualState(this);
+        if (a != null && a.hasReport()) {
+            info.known = true;
+            info.verdict = a.verdict;
+            info.stateValid = a.stateValid;
+            info.backupValid = a.backupValid;
+            info.auxStale = a.auxStale;
+            info.fps = a.fps;
+        }
+        return info;
+    }
+
+    private static String scriptStatusLabel(DialogInfo info) {
+        if (!info.known) return "未知（等待模块回报）";
+        switch (info.verdict) {
+            case ScriptStore.C_PATCHED:
+                return (info.fps > 0 ? info.fps + " 帧补丁版" : "补丁版");
+            case ScriptStore.C_PATCHED_STALE:
+                return (info.fps > 0 ? info.fps + " 帧补丁版" : "补丁版") + "（已过期）";
+            case ScriptStore.C_ORIGINAL:
+                return "原版";
+            case ScriptStore.C_BASE_NEW_VERSION:
+                return "原版（游戏已更新）";
+            case ScriptStore.C_NO_LEDGER:
+                return "尚未建立账本";
+            case ScriptStore.C_REPAIR:
+            case ScriptStore.C_LEDGER_LOST:
+            case ScriptStore.C_UNKNOWN:
+                return "异常（账本/备份不一致）";
+            case ScriptStore.C_MISSING:
+                return "未找到 script.npk";
+            default:
+                return info.fps > 0 ? info.fps + " 帧补丁版" : "未知";
+        }
+    }
+
+    /** 蛋仔进程内的 LSPosed 模块监听本机端口；能连上说明进程仍在运行（后台冻结也算运行）。 */
+    private static boolean isGameProcessRunning() {
+        final java.util.concurrent.atomic.AtomicBoolean alive =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.net.Socket s = new java.net.Socket();
+                try {
+                    s.connect(new java.net.InetSocketAddress("127.0.0.1", PatchGuard.ALIVE_PORT), 150);
+                    alive.set(true);
+                } catch (Throwable ignored) {
+                } finally {
+                    try {
+                        s.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }, "eggy165-alive-check");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(220);
+        } catch (InterruptedException ignored) {
+        }
+        return alive.get();
+    }
+
+    private static String loadDialogBody(int targetFps, DialogInfo info) {
+        boolean running = isGameProcessRunning();
+        StringBuilder b = new StringBuilder();
+        b.append(running ? "• 蛋仔派对正在运行。\n" : "• 蛋仔派对当前未运行。\n");
+        if (!info.known) {
+            b.append("• 本次将在写入补丁后结束蛋仔；校验不通过时不会终止。\n");
+            b.append("• 已有有效备份时不会修改原版备份；首次使用或游戏更新时会备份原版。\n");
+            b.append("• 账本和备份对不上时会拒绝写入并提示修复客户端。");
+            return b.toString();
+        }
+        int v = info.verdict;
+        if (v == ScriptStore.C_REPAIR || v == ScriptStore.C_LEDGER_LOST
+                || v == ScriptStore.C_UNKNOWN || v == ScriptStore.C_MISSING || v < 0) {
+            b.append("• 本次不会终止蛋仔，也不会写入脚本或修改备份文件。\n");
+            b.append("• 账本、备份或脚本对不上，本次会拒绝写入，请先修复客户端。");
+            return b.toString();
+        }
+        if (v == ScriptStore.C_PATCHED && !info.auxStale && info.fps == targetFps) {
+            b.append("• 当前已是 ").append(targetFps).append(" 帧补丁，本次不会终止蛋仔，也不会写入脚本或修改备份文件。\n");
+            b.append("• 账本、原版备份与当前补丁一致。");
+        } else if (v == ScriptStore.C_PATCHED || v == ScriptStore.C_PATCHED_STALE) {
+            if (running) {
+                b.append("• 本次将终止蛋仔，重新打补丁完成后结束蛋仔进程。\n");
+            } else {
+                b.append("• 本次不会终止任何进程；打开蛋仔后会自动打补丁，完成后自动结束蛋仔并重载。\n");
+            }
+            b.append("• 本次将使用现有原版备份重新打 ").append(targetFps).append(" 帧补丁。\n");
+            b.append("• 本次不会修改或重新创建备份文件，只复用现有原版备份。\n");
+            b.append("• 账本与原版备份一致；当前补丁为 ").append(info.fps).append(" 帧")
+                    .append(v == ScriptStore.C_PATCHED_STALE ? "，已过期" : "").append("。");
+        } else if (v == ScriptStore.C_ORIGINAL && info.stateValid) {
+            if (running) {
+                b.append("• 本次将终止蛋仔，补丁写入完成后结束蛋仔进程。\n");
+            } else {
+                b.append("• 本次不会终止任何进程；打开蛋仔后会自动打补丁，完成后自动结束蛋仔并重载。\n");
+            }
+            b.append("• 本次将直接写入 ").append(targetFps).append(" 帧补丁，不会备份或修改原版备份文件。\n");
+            b.append("• 账本与原版备份一致，当前脚本也与账本中的原版一致。");
+        } else if (v == ScriptStore.C_ORIGINAL && !info.stateValid) {
+            if (running) {
+                b.append("• 本次将终止蛋仔，补丁写入完成后结束蛋仔进程。\n");
+            } else {
+                b.append("• 本次不会终止任何进程；打开蛋仔后会自动打补丁，完成后自动结束蛋仔并重载。\n");
+            }
+            b.append("• 账本已丢失，但当前脚本与原版备份一致；本次将重建账本并写入 ")
+                    .append(targetFps).append(" 帧补丁。\n");
+            b.append("• 本次将重新写入原版备份 .eggy_frame_unlock_orig，并重建校验账本。\n");
+            b.append("• 数据一致，可以安全恢复。");
+        } else if (v == ScriptStore.C_BASE_NEW_VERSION) {
+            if (running) {
+                b.append("• 本次将终止蛋仔，补丁写入完成后结束蛋仔进程。\n");
+            } else {
+                b.append("• 本次不会终止任何进程；打开蛋仔后会自动打补丁，完成后自动结束蛋仔并重载。\n");
+            }
+            b.append("• 游戏已更新为新原版，本次将备份新原版并写入 ").append(targetFps).append(" 帧补丁。\n");
+            b.append("• 本次将更新两份原版备份，旧原版轮换到 .prev，新原版写入 .orig，同时更新账本。\n");
+            b.append("• 当前脚本与账本原版基线一致，旧补丁已过期。");
+        } else if (v == ScriptStore.C_NO_LEDGER) {
+            if (running) {
+                b.append("• 本次将终止蛋仔，补丁写入完成后结束蛋仔进程。\n");
+            } else {
+                b.append("• 本次不会终止任何进程；打开蛋仔后会自动打补丁，完成后自动结束蛋仔并重载。\n");
+            }
+            b.append("• 首次载入 ").append(targetFps).append(" 帧补丁，本次将先备份当前原版。\n");
+            b.append("• 本次将新建 .eggy_frame_unlock_orig 原版备份并建立校验账本。\n");
+            b.append("• 尚未建立账本（首次使用）。");
+        } else {
+            b.append("• 写入成功后会结束蛋仔；失败则不会终止。\n");
+            b.append("• 本次将尝试载入 ").append(targetFps).append(" 帧补丁，失败时不会写入。\n");
+            b.append("• 首次使用或游戏更新时会更新备份，已有有效备份时复用。\n");
+            b.append("• 载入时由模块现场校验，对不上会拒绝写入。");
+        }
+        return b.toString();
+    }
+
+    private static String restoreDialogBody(DialogInfo info) {
+        boolean running = isGameProcessRunning();
+        StringBuilder b = new StringBuilder();
+        b.append(running ? "• 蛋仔派对正在运行。\n" : "• 蛋仔派对当前未运行。\n");
+        if (!info.known) {
+            b.append(running ? "• 本次会在恢复写入后终止蛋仔；校验不通过则不会终止。\n"
+                    : "• 本次不会终止任何进程。\n");
+            b.append("• 本次会在校验通过后把原版备份写回 script.npk，并清除补丁缓存标记。\n");
+            b.append("• 本次不会修改或重新创建备份文件，只读取 .orig 原版备份。\n");
+            b.append("• 账本和备份对不上时会拒绝恢复，并提示修复客户端。");
+            return b.toString();
+        }
+        int v = info.verdict;
+        if (v == ScriptStore.C_PATCHED || v == ScriptStore.C_PATCHED_STALE) {
+            if (info.backupValid) {
+                b.append(running ? "• 本次将终止蛋仔，恢复完成后请重新打开蛋仔。\n"
+                        : "• 本次不会终止任何进程。\n");
+                b.append("• 本次将把原版备份写回 script.npk，恢复原版并清除补丁缓存标记。\n");
+                b.append("• 本次不会修改或重新创建备份文件，.orig / .prev 原版备份保持不变。\n");
+                b.append("• 账本与原版备份一致；当前为 ").append(info.fps).append(" 帧补丁")
+                        .append(v == ScriptStore.C_PATCHED_STALE ? "，已过期" : "").append("。");
+            } else {
+                b.append("• 本次不会终止蛋仔，也不会写入脚本或修改或新建备份文件。\n");
+                b.append("• 账本与原版备份对不上，本次会拒绝恢复，请先修复客户端。");
+            }
+        } else if (v == ScriptStore.C_ORIGINAL || v == ScriptStore.C_BASE_NEW_VERSION) {
+            b.append("• 当前已是原版，本次不会终止蛋仔，也不会改动脚本或备份文件。\n");
+            if (v == ScriptStore.C_ORIGINAL && !info.stateValid) {
+                b.append("• 当前脚本与原版备份一致（原账本丢失，无需恢复）。");
+            } else {
+                b.append("• 当前脚本与账本中的原版一致")
+                        .append(v == ScriptStore.C_BASE_NEW_VERSION ? "；游戏已更新" : "").append("。");
+            }
+        } else {
+            b.append("• 本次不会终止蛋仔，也不会写入脚本或修改或新建备份文件。\n");
+            b.append("• 账本、备份或脚本对不上，本次会拒绝恢复，请先修复客户端。");
+        }
+        return b.toString();
+    }
+
+    private List<StatusRow> buildLoadStatusRows(int targetFps, DialogInfo info) {
+        List<StatusRow> rows = new ArrayList<>();
+        rows.add(StatusRow.plain("载入后将返回模块。"));
+        rows.add(StatusRow.status("当前由", shiAuthorized ? "Shizuku" : "LSPosed",
+                C_ACCENT, C_ACCENT_SOFT, "进行载入", ""));
+        if (isGameProcessRunning()) {
+            rows.add(StatusRow.status("蛋仔派对", "正在运行", C_ACCENT, C_ACCENT_SOFT, "",
+                    shiAuthorized ? "操作前会自动终止蛋仔派对。" : ""));
+        } else {
+            // 只有走 LSPosed 通道（Shizuku 未授权）时才需要先打开蛋仔；Shizuku 通道可直接载入。
+            rows.add(StatusRow.status("蛋仔派对", "未运行", C_WARN, C_WARN_SOFT, "",
+                    shiAuthorized ? "" : "请手动打开蛋仔派对。"));
+        }
+        if (!info.known) {
+            rows.add(StatusRow.status("本次", "由模块现场判断", C_MUTED, C_TONAL, "备份文件",
+                    "首次使用或游戏更新时会备份原版；已有有效备份时复用。"));
+            rows.add(StatusRow.status("账本与原版备份", "待校验", C_MUTED, C_TONAL, "",
+                    "对不上时会拒绝写入并提示修复客户端。"));
+            return rows;
+        }
+        int v = info.verdict;
+        if (v == ScriptStore.C_REPAIR || v == ScriptStore.C_LEDGER_LOST
+                || v == ScriptStore.C_UNKNOWN || v == ScriptStore.C_MISSING || v < 0) {
+            rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                    "本次不会写入脚本。"));
+            if (v == ScriptStore.C_MISSING) {
+                rows.add(StatusRow.status("游戏脚本", "未找到", C_DANGER, C_DANGER_SOFT, "",
+                        "请先打开蛋仔完成热更后再载入。"));
+            } else {
+                rows.add(StatusRow.status("账本与原版备份", "对不上", C_DANGER, C_DANGER_SOFT, "",
+                        "本次会拒绝写入，请先修复客户端。"));
+            }
+            return rows;
+        }
+        if (v == ScriptStore.C_PATCHED && !info.auxStale && info.fps == targetFps) {
+            rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                    "当前已是 " + targetFps + " 帧补丁，不会写入脚本。"));
+            rows.add(StatusRow.status("账本与原版备份", "一致", C_OK, C_OK_SOFT, "", ""));
+        } else if (v == ScriptStore.C_PATCHED || v == ScriptStore.C_PATCHED_STALE) {
+            rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                    "将使用现有原版备份重新打 " + targetFps + " 帧补丁。"));
+            rows.add(StatusRow.status("账本与原版备份", "一致", C_OK, C_OK_SOFT, "",
+                    "当前补丁为 " + info.fps + " 帧" + (v == ScriptStore.C_PATCHED_STALE ? "，已过期" : "") + "。"));
+        } else if (v == ScriptStore.C_ORIGINAL && info.stateValid) {
+            rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                    "将直接写入 " + targetFps + " 帧补丁。"));
+            rows.add(StatusRow.status("账本与原版备份", "一致", C_OK, C_OK_SOFT, "",
+                    "当前脚本也与账本中的原版一致。"));
+        } else if (v == ScriptStore.C_ORIGINAL && !info.stateValid) {
+            rows.add(StatusRow.status("本次", "会修改", C_WARN, C_WARN_SOFT, "备份文件",
+                    "将重新写入 .eggy_frame_unlock_orig，并重建校验账本。"));
+            rows.add(StatusRow.status("账本与原版备份", "一致", C_OK, C_OK_SOFT, "",
+                    "原账本丢失，但当前脚本与原版备份一致，可以安全恢复。"));
+        } else if (v == ScriptStore.C_BASE_NEW_VERSION) {
+            rows.add(StatusRow.status("本次", "会修改", C_WARN, C_WARN_SOFT, "备份文件",
+                    "旧原版轮换到 .prev，新原版写入 .orig，同时更新账本。"));
+            rows.add(StatusRow.status("账本与原版备份", "一致", C_OK, C_OK_SOFT, "",
+                    "旧账本和旧原版备份一致；游戏已更新，旧补丁已过期。"));
+        } else if (v == ScriptStore.C_NO_LEDGER) {
+            rows.add(StatusRow.status("本次", "会修改", C_WARN, C_WARN_SOFT, "备份文件",
+                    "首次使用，将新建 .eggy_frame_unlock_orig 原版备份并建立校验账本。"));
+            rows.add(StatusRow.status("账本与原版备份", "待建立", C_ACCENT, C_ACCENT_SOFT, "",
+                    "首次使用，载入时会先备份当前原版并建立账本。"));
+        } else {
+            rows.add(StatusRow.status("本次", "由模块现场判断", C_MUTED, C_TONAL, "备份文件",
+                    "首次使用或游戏更新时会更新备份，已有有效备份时复用。"));
+            rows.add(StatusRow.status("账本与原版备份", "待校验", C_MUTED, C_TONAL, "",
+                    "载入时由模块现场校验，对不上会拒绝写入。"));
+        }
+        return rows;
+    }
+
+    private List<StatusRow> buildRestoreStatusRows(DialogInfo info) {
+        List<StatusRow> rows = new ArrayList<>();
+        rows.add(StatusRow.status("当前由", shiAuthorized ? "Shizuku" : "LSPosed",
+                C_ACCENT, C_ACCENT_SOFT, "进行恢复", ""));
+        if (isGameProcessRunning()) {
+            rows.add(StatusRow.status("蛋仔派对", "正在运行", C_ACCENT, C_ACCENT_SOFT, "",
+                    shiAuthorized ? "操作前会自动终止蛋仔派对。" : ""));
+        } else {
+            rows.add(StatusRow.status("蛋仔派对", "未运行", C_WARN, C_WARN_SOFT, "",
+                    shiAuthorized ? "" : "请手动打开蛋仔派对。"));
+        }
+        if (!info.known) {
+            rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                    "只读取 .orig 原版备份写回 script.npk，并清除补丁缓存标记。"));
+            rows.add(StatusRow.status("账本与原版备份", "待校验", C_MUTED, C_TONAL, "",
+                    "对不上时会拒绝恢复并提示修复客户端。"));
+            return rows;
+        }
+        int v = info.verdict;
+        if (v == ScriptStore.C_PATCHED || v == ScriptStore.C_PATCHED_STALE) {
+            if (info.backupValid) {
+                rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                        "将原版备份写回 script.npk，恢复原版并清除补丁缓存标记。"));
+                rows.add(StatusRow.status("账本与原版备份", "一致", C_OK, C_OK_SOFT, "",
+                        "当前为 " + info.fps + " 帧补丁" + (v == ScriptStore.C_PATCHED_STALE ? "，已过期" : "") + "。"));
+            } else {
+                rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                        "本次不会写入脚本。"));
+                rows.add(StatusRow.status("账本与原版备份", "对不上", C_DANGER, C_DANGER_SOFT, "",
+                        "本次会拒绝恢复，请先修复客户端。"));
+            }
+        } else if (v == ScriptStore.C_ORIGINAL || v == ScriptStore.C_BASE_NEW_VERSION) {
+            rows.add(StatusRow.plain("当前已是原版，无需恢复。"));
+            rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                    "本次不会改动脚本。"));
+            if (v == ScriptStore.C_ORIGINAL && !info.stateValid) {
+                rows.add(StatusRow.status("当前脚本与原版备份", "一致", C_OK, C_OK_SOFT, "",
+                        "原账本丢失，但无需恢复。"));
+            } else {
+                rows.add(StatusRow.status("当前脚本与账本原版", "一致", C_OK, C_OK_SOFT, "",
+                        v == ScriptStore.C_BASE_NEW_VERSION ? "游戏已更新。" : ""));
+            }
+        } else {
+            rows.add(StatusRow.status("本次", "不会修改或新建", C_OK, C_OK_SOFT, "备份文件",
+                    "本次不会写入脚本。"));
+            rows.add(StatusRow.status("账本与原版备份", "对不上", C_DANGER, C_DANGER_SOFT, "",
+                    "本次会拒绝恢复，请先修复客户端。"));
+        }
+        return rows;
+    }
+
     private void runScript(String action) {
         if (scriptBusy) return;
         if (ScriptManager.isRunning() || PatchFlow.isRunning()) {
             toast("已有修补任务在运行");
             return;
         }
+        // Shizuku 优先：已授权时始终走 Shizuku；Shizuku 不可用时才回退 LSPosed。
+        if (shiAuthorized) {
+            runLocalScript(action);
+            return;
+        }
         if (isLspActive()) {
             runLspCommand(action);
             return;
         }
-        runLocalScript(action);
+        toast("需要先让 LSPosed 生效或授权 Shizuku");
     }
 
     private void runLspCommand(final String action) {
+        if (lspPreparing || scriptBusy) return;
+        // 直接发送指令：蛋仔正在运行时由模块在后台线程打补丁，完成后自动结束蛋仔；
+        // 蛋仔没运行时指令等下次打开执行，冷启动会把耗时的打补丁放到后台线程，不再卡启动导致闪退。
+        if ("load".equals(action)) {
+            loadRequestedAt = System.currentTimeMillis();
+            awaitingLoadResult = true;
+            loadCompletionPending = false;
+        } else {
+            awaitingLoadResult = false;
+            loadCompletionPending = false;
+        }
+        sendLspCommand(action);
+    }
+
+    private void sendLspCommand(final String action) {
         boolean ok = LspBridge.sendCommand(
                 "load".equals(action) ? PatchGuard.CMD_PATCH : PatchGuard.CMD_RESTORE, selectedFps);
         if (!ok) {
+            scriptBusy = false;
+            busyAction = null;
+            awaitingLoadResult = false;
+            loadCompletionPending = false;
+            setScriptButtonsEnabled(true);
             toast("指令发送失败：请确认 LSPosed 模块仍生效");
+            refreshScriptState();
             return;
         }
         scriptBusy = true;
@@ -1894,32 +2570,40 @@ public class MainActivity extends Activity {
         progressBusyStep = false;
         setScriptButtonsEnabled(false);
         lspFallback = true;
-        showScriptStatus("已发送指令",
-                "load".equals(action)
-                        ? "已交给 LSPosed 模块：打开蛋仔派对后执行载入 " + selectedFps + " 帧"
-                        : "已交给 LSPosed 模块：打开蛋仔派对后执行恢复原版",
-                C_ACCENT, true);
-
-        ui.removeCallbacks(progressCreep);
-        final int token = ++progressToken;
-        showProgress(true);
-        updateProgressViews(26, "已交给 LSPosed 模块", false);
-        ui.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (token != progressToken || !scriptBusy) return;
-                updateProgressViews(100, "指令已发送", false);
-                ui.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (token != progressToken || !scriptBusy) return;
-                        finishScript(true, "load".equals(action)
-                                ? "指令已发送 · 请打开蛋仔派对载入 " + selectedFps + " 帧"
-                                : "恢复指令已发送 · 请打开蛋仔派对");
-                    }
-                }, 260);
-            }
-        }, 520);
+        final boolean isLoad = "load".equals(action);
+        if (isLoad) {
+            // 载入：保持等待状态，进度条自动爬升，直到模块广播结果回来
+            showScriptStatus("请打开蛋仔派对",
+                    "正在载入 " + selectedFps + " 帧，完成后自动返回本页",
+                    C_ACCENT, true);
+            ui.removeCallbacks(progressCreep);
+            progressToken++;
+            showProgress(true);
+            updateProgressViews(26, "载入 " + selectedFps + " 帧", true);
+            ui.postDelayed(progressCreep, 420);
+        } else {
+            showScriptStatus("已发送指令",
+                    "已交给 LSPosed 模块：打开蛋仔派对恢复原版（运行中会自动结束蛋仔）",
+                    C_ACCENT, true);
+            ui.removeCallbacks(progressCreep);
+            final int token = ++progressToken;
+            showProgress(true);
+            updateProgressViews(26, "已交给 LSPosed 模块", false);
+            ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (token != progressToken || !scriptBusy) return;
+                    updateProgressViews(100, "指令已发送", false);
+                    ui.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (token != progressToken || !scriptBusy) return;
+                            finishScript(true, "恢复指令已发送 · 请打开蛋仔派对");
+                        }
+                    }, 260);
+                }
+            }, 520);
+        }
     }
 
     private void runLocalScript(final String action) {
@@ -1959,19 +2643,37 @@ public class MainActivity extends Activity {
                     public void run() {
                         if (token != progressToken) return;
                         if (ok) {
+                            final boolean noopRestore = summary != null && summary.contains("已是原版");
+                            final boolean noopLoad = summary != null
+                                    && (summary.contains("未改动") || summary.contains("已是同一帧率"));
+                            final boolean noop = noopRestore || noopLoad;
+                            if ("load".equals(action) && !noopLoad) {
+                                // Shizuku/本地通道载入完成：不自动打开蛋仔，回 App 播放完成进度并询问是否重启。
+                                ui.removeCallbacks(progressCreep);
+                                stopShimmer();
+                                progressTone = TONE_OK;
+                                progressBusyStep = false;
+                                loadResultMsg = summary == null ? "" : summary;
+                                loadResultFps = selectedFps;
+                                loadCompletionPending = true;
+                                if (activityResumed) showLoadCompletionProgress();
+                                return;
+                            }
                             ui.removeCallbacks(progressCreep);
-                            progressTone = TONE_OK;
+                            progressTone = noop ? TONE_WARN : TONE_OK;
                             progressBusyStep = false;
                             scriptPercent = 100;
-                            updateProgressViews(100, "完成", false);
-                            smStatus.setTextColor(C_OK);
+                            updateProgressViews(100, noop ? (noopRestore ? "已是原版" : "未改动") : "完成", false);
+                            smStatus.setTextColor(noop ? C_WARN : C_OK);
                             ui.postDelayed(new Runnable() {
                                 @Override
                                 public void run() {
                                     if (token != progressToken) return;
-                                    finishScript(true, apply
-                                            ? "已载入 " + selectedFps + " 帧补丁"
-                                            : "已恢复原版脚本");
+                                    finishScript(true, noop
+                                            ? (noopRestore ? "当前已是原版，无需恢复" : "当前已是同一帧率，无需改动")
+                                            : (apply
+                                                    ? "已载入 " + selectedFps + " 帧补丁"
+                                                    : "已恢复原版脚本"));
                                 }
                             }, 220);
                         } else {
@@ -2186,18 +2888,18 @@ public class MainActivity extends Activity {
         root.addView(noticeOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-        sv.setVerticalScrollBarEnabled(false);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        noticeOverlay.addView(sv, new FrameLayout.LayoutParams(
+        noticeScroll = new ScrollView(this);
+        noticeScroll.setFillViewport(true);
+        noticeScroll.setVerticalScrollBarEnabled(false);
+        noticeScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        noticeOverlay.addView(noticeScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setGravity(Gravity.CENTER);
         wrap.setPadding(dp(20), dp(20), dp(20), dp(20));
-        sv.addView(wrap, new FrameLayout.LayoutParams(
+        noticeScroll.addView(wrap, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         noticeCard = new LinearLayout(this);
@@ -2245,7 +2947,7 @@ public class MainActivity extends Activity {
         noticeSection("四、其他");
         noticePara("本声明可能随版本更新而调整，最新内容以应用内展示为准。继续使用即视为您已阅读、理解并同意本声明的全部内容。");
 
-        SpannableStringBuilder ackBoxText = new SpannableStringBuilder("若继续使用，请确认：我已明确风险并同意声明。");
+        SpannableStringBuilder ackBoxText = new SpannableStringBuilder("若继续使用，请确认：" + NOTICE_PHRASE + "。");
         int start = ackBoxText.toString().indexOf(NOTICE_PHRASE);
         if (start >= 0) {
             ackBoxText.setSpan(new ForegroundColorSpan(C_ACCENT), start, start + NOTICE_PHRASE.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -2258,11 +2960,13 @@ public class MainActivity extends Activity {
         ackBox.setBackground(bg(C_TONAL, 12, 0));
         noticeCard.addView(ackBox, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 14, 0, 0));
 
-        noticeCard.addView(tv("请输入确认语", 12f, false, C_MUTED),
+        noticeCard.addView(tv("请逐字输入确认语", 12f, false, C_MUTED),
                 lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 14, 0, 0));
 
+        // 确认语输入：上层是透明的 EditText 输入代理（保留系统输入法/粘贴），下层是 10 个方格
         noticeInputBox = new FrameLayout(this);
-        noticeInputBox.setBackground(bg(C_CARD, 12, C_ACCENT, 1.5f));
+        noticeInputBox.setBackground(null);
+        noticeInputBox.setClickable(true);
         noticeInputBox.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -2270,23 +2974,38 @@ public class MainActivity extends Activity {
             }
         });
 
-        noticeInput = new EditText(this);
+        noticeBoxes = new NoticeBoxesView(this);
+        noticeBoxes.setPhrase(NOTICE_PHRASE);
+        noticeInputBox.addView(noticeBoxes, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        noticeInput = new NoticeInputProxy(this);
         noticeInput.setHint("");
-        noticeInput.setTextColor(C_TEXT);
-        noticeInput.setTextSize(18f);
-        noticeInput.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        noticeInput.setLetterSpacing(0.08f);
+        noticeInput.setTextColor(Color.TRANSPARENT);
+        noticeInput.setHighlightColor(Color.TRANSPARENT);
+        noticeInput.setCursorVisible(false);
+        noticeInput.setTextSize(16f);
+        noticeInput.setTypeface(Typeface.DEFAULT);
         noticeInput.setGravity(Gravity.CENTER_VERTICAL);
         noticeInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         noticeInput.setSingleLine(true);
         noticeInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        noticeInput.setPadding(dp(14), dp(13), dp(14), dp(13));
+        noticeInput.setPadding(0, 0, 0, 0);
         noticeInput.setBackground(null);
+        noticeInput.setContentDescription("按顺序逐字输入确认语");
         noticeInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
             @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
-            @Override public void afterTextChanged(Editable e) { updateNoticeReady(); }
+            @Override public void afterTextChanged(Editable e) {
+                if (noticeTrimming) return;
+                updateNoticeReady();
+                // 有的输入法结束拼音组合时只移除 composing span、不再回调 TextWatcher；稍后再复核一次
+                if (noticeInput != null) {
+                    noticeInput.removeCallbacks(noticeReadyCheck);
+                    noticeInput.postDelayed(noticeReadyCheck, 80);
+                }
+            }
         });
         noticeInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override
@@ -2299,9 +3018,9 @@ public class MainActivity extends Activity {
             }
         });
         noticeInputBox.addView(noticeInput, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        noticeCard.addView(noticeInputBox, lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(50), 0, 8, 0, 0));
+        noticeCard.addView(noticeInputBox, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
 
         noticeHint = tv("", 12f, false, C_DANGER);
         noticeHint.setVisibility(View.GONE);
@@ -2336,7 +3055,22 @@ public class MainActivity extends Activity {
 
     private void updateNoticeReady() {
         if (noticeBtn == null || noticeInput == null) return;
-        String s = noticeInput.getText() == null ? "" : noticeInput.getText().toString();
+        Editable e = noticeInput.getText();
+        // 中文输入法拼音还没上屏（composing）时不校验、不标红，避免把拼音字母当错字
+        if (e != null && android.view.inputmethod.BaseInputConnection.getComposingSpanStart(e) >= 0) return;
+        String s = e == null ? "" : e.toString();
+        // 最多 10 个字：只截断已上屏文本，不在拼音组合阶段截断
+        if (s.length() > NOTICE_PHRASE.length() && e != null) {
+            noticeTrimming = true;
+            try {
+                e.delete(NOTICE_PHRASE.length(), s.length());
+            } finally {
+                noticeTrimming = false;
+            }
+            s = e.toString();
+        }
+        if (noticeBoxes != null) noticeBoxes.setInput(s, true);
+        updateNoticeCaret();
         boolean ready = NOTICE_PHRASE.equals(s);
         noticeBtn.setEnabled(ready);
         noticeBtn.setAlpha(ready ? 1f : 0.45f);
@@ -2347,10 +3081,6 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        noticeInput.setTextColor(ready ? C_OK : (hasWrong ? C_DANGER : C_TEXT));
-        if (noticeInputBox != null) {
-            noticeInputBox.setBackground(bg(C_CARD, 12, ready ? C_OK : (hasWrong ? C_DANGER : C_ACCENT), 1.5f));
-        }
         if (s.length() != noticeLastLen) {
             noticeLastLen = s.length();
             animateNoticeTyping();
@@ -2358,73 +3088,335 @@ public class MainActivity extends Activity {
         if (ready && !noticeWasReady) {
             noticeWasReady = true;
             animateNoticeReady();
+            hideNoticeKeyboard();
         } else if (!ready) {
             noticeWasReady = false;
         }
-        if (!ready && s.length() > 0) {
-            if (noticeHint.getVisibility() != View.VISIBLE) {
+        if (s.length() == 0 || ready) {
+            if (noticeHint.getVisibility() == View.VISIBLE) {
+                noticeHint.animate().cancel();
+                noticeHint.setVisibility(View.GONE);
+            }
+        } else {
+            boolean wasVisible = noticeHint.getVisibility() == View.VISIBLE;
+            noticeHint.setText(hasWrong ? "红框是错字，请删除后重新输入。" : "请继续输入完整确认语。");
+            noticeHint.setTextColor(hasWrong ? C_DANGER : C_MUTED);
+            if (!wasVisible) {
                 noticeHint.setVisibility(View.VISIBLE);
                 noticeHint.setAlpha(0f);
                 noticeHint.animate().alpha(1f).setDuration(150).start();
+            } else {
+                noticeHint.setAlpha(1f);
             }
-            noticeHint.setText(hasWrong ? "红色字是错字，请删除后重新输入。" : "请继续输入完整确认语。");
-        } else if (noticeHint.getVisibility() == View.VISIBLE) {
-            noticeHint.setVisibility(View.GONE);
         }
     }
 
-    /** 每敲/删一个字：输入框轻微回弹，输入文字淡入到清晰 */
+    /**
+     * 把输入代理 EditText 的光标/选区起点送到方格视图：
+     * 非组合输入时蓝框就是光标所在格；拼音组合中把光标映射回已上屏文本的位置，蓝框不跟着拼音字母乱跑。
+     */
+    private void updateNoticeCaret() {
+        if (noticeInput == null || noticeBoxes == null) return;
+        Editable e = noticeInput.getText();
+        if (e == null) {
+            noticeBoxes.setCaret(0);
+            return;
+        }
+        int pos = noticeInput.getSelectionStart();
+        if (pos < 0) pos = e.length();
+        int compStart = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(e);
+        int compEnd = android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(e);
+        if (compStart >= 0 && compEnd >= compStart) {
+            if (pos > compEnd) pos -= (compEnd - compStart);
+            else if (pos >= compStart) pos = compStart;
+        }
+        noticeBoxes.setCaret(pos);
+    }
+
+    /** 代理输入框：光标或选区移动时同步蓝框（不依赖文本是否变化） */
+    private class NoticeInputProxy extends EditText {
+        NoticeInputProxy(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onSelectionChanged(int selStart, int selEnd) {
+            super.onSelectionChanged(selStart, selEnd);
+            if (noticeInput == this) updateNoticeCaret();
+        }
+    }
+
+    /** 每敲/删一个字：方格整体轻微回弹（demo .notice-input-wrap.is-typing） */
     private void animateNoticeTyping() {
-        if (noticeInput == null) return;
-        noticeInput.animate().cancel();
-        noticeInput.setScaleX(1.03f);
-        noticeInput.setScaleY(1.03f);
-        noticeInput.setAlpha(0.72f);
-        noticeInput.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                .setDuration(170).setInterpolator(SPRING).start();
-        if (noticeInputBox != null) {
-            noticeInputBox.animate().cancel();
-            noticeInputBox.setTranslationY(dpF(-1.5f));
-            noticeInputBox.animate().translationY(0f).setDuration(200).setInterpolator(EMPH).start();
+        if (noticeBoxes == null) return;
+        noticeBoxes.animate().cancel();
+        noticeBoxes.setScaleX(0.985f);
+        noticeBoxes.setScaleY(0.985f);
+        noticeBoxes.setAlpha(0.72f);
+        noticeBoxes.animate().scaleX(1.025f).scaleY(1.025f).alpha(1f)
+                .setDuration(100).setInterpolator(EMPH)
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        if (noticeBoxes == null) return;
+                        noticeBoxes.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(70).setInterpolator(SPRING).start();
+                    }
+                }).start();
+    }
+
+    /** 确认语输入完整且正确后直接收起输入法。 */
+    private void hideNoticeKeyboard() {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && noticeInput != null) {
+                imm.hideSoftInputFromWindow(noticeInput.getWindowToken(), 0);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
-    /** 输入完全匹配时：输入框绿框一次呼吸脉冲 + 按钮从缩到弹 */
-    private void animateNoticeReady() {
-        if (noticeInputBox != null) {
-            noticeInputBox.animate().cancel();
-            noticeInputBox.setScaleX(0.985f);
-            noticeInputBox.setScaleY(0.985f);
-            noticeInputBox.animate().scaleX(1.035f).scaleY(1.035f).setDuration(120).setInterpolator(EMPH)
-                    .withEndAction(new Runnable() {
-                        @Override public void run() {
-                            if (noticeInputBox == null) return;
-                            noticeInputBox.animate().scaleX(1f).scaleY(1f)
-                                    .setDuration(240).setInterpolator(SPRING).start();
-                        }
-                    }).start();
+    /**
+     * 显示模块回传的载入/恢复结果：失败必弹原因提示；成功但重建过账本也提示一次；
+     * 普通成功只更新状态胶囊，不打扰用户。
+     */
+    private void showPendingScriptResult() {
+        if (modalOverlay == null) return;
+        SharedPreferences sp = getSharedPreferences(PatchGuard.STATUS_STORE, MODE_PRIVATE);
+        long at = sp.getLong(PatchGuard.KEY_RESULT_AT, 0L);
+        if (at <= 0L) return;
+        long shown = sp.getLong(PatchGuard.KEY_RESULT_SHOWN_AT, 0L);
+        if (at <= shown) return;
+        boolean ok = sp.getBoolean(PatchGuard.KEY_RESULT_OK, false);
+        int fps = sp.getInt(PatchGuard.KEY_RESULT_FPS, 0);
+        String cmd = sp.getString(PatchGuard.KEY_RESULT_CMD, "");
+        String msg = sp.getString(PatchGuard.KEY_RESULT_MSG, "");
+        sp.edit().putLong(PatchGuard.KEY_RESULT_SHOWN_AT, at).apply();
+        boolean ledgerPrompt = msg.contains("账本") || msg.contains("重建");
+        if (ok && !ledgerPrompt) return;
+        String title;
+        String base = msg == null ? "" : msg;
+        String body;
+        if (ok) {
+            title = PatchGuard.CMD_RESTORE.equals(cmd)
+                    ? "已恢复原版"
+                    : "已载入 " + (fps > 0 ? fps + " 帧" : "补丁");
+            body = base + "\n\n处理结果：原账本丢失，已按当前脚本与原版备份自动重建账本，后续可以正常载入/恢复。";
+        } else if (PatchGuard.CMD_RESTORE.equals(cmd)) {
+            title = "恢复原版失败";
+            body = base + "\n\n解决方案：" + solutionForFailure(base);
+        } else {
+            title = "载入 " + (fps > 0 ? fps + " 帧" : "补丁") + "失败";
+            body = base + "\n\n解决方案：" + solutionForFailure(base);
         }
+        openModal(title, body, "知道了", null);
+        modalCancel.setVisibility(View.GONE);
+    }
+
+    private static String solutionForFailure(String msg) {
+        if (msg != null && (msg.contains("修复客户端") || msg.contains("账本丢失")
+                || msg.contains("账本与备份不一致") || msg.contains("备份缺失")
+                || msg.contains("不是干净的原版") || msg.contains("未知脚本"))) {
+            return "在蛋仔派对「设置 → 修复客户端」重新下载资源，完成后重新打开蛋仔，再回到本工具载入/恢复。";
+        }
+        if (msg != null && msg.contains("不支持")) {
+            return "请在本工具里重新选择 185 / 165 / 144 / 120 / 90 帧后再载入。";
+        }
+        return "重新打开蛋仔后再试一次；如果仍然失败，请在蛋仔客户端「设置 → 修复客户端」重新下载资源，然后回来再载入/恢复。";
+    }
+
+    /**
+     * 处理模块回传的指令结果。载入成功且仍在等本次载入时：
+     * 回到 App 后先让进度条走到 100%，再弹 10 秒倒计时的「是否重启蛋仔」确认框；
+     * 只有用户点「重启蛋仔」才打开蛋仔，超时/取消都不自动打开。
+     */
+    private void handleLspCommandResult() {
+        SharedPreferences sp = getSharedPreferences(PatchGuard.STATUS_STORE, MODE_PRIVATE);
+        long at = sp.getLong(PatchGuard.KEY_RESULT_AT, 0L);
+        if (at <= 0L || at <= lastHandledResultAt) return;
+        boolean ok = sp.getBoolean(PatchGuard.KEY_RESULT_OK, false);
+        String cmd = sp.getString(PatchGuard.KEY_RESULT_CMD, "");
+        int fps = sp.getInt(PatchGuard.KEY_RESULT_FPS, 0);
+        String msg = sp.getString(PatchGuard.KEY_RESULT_MSG, "");
+        if (awaitingLoadResult && loadRequestedAt > 0L && at >= loadRequestedAt
+                && PatchGuard.CMD_PATCH.equals(cmd)) {
+            lastHandledResultAt = at;
+            awaitingLoadResult = false;
+            if (ok) {
+                sp.edit().putLong(PatchGuard.KEY_RESULT_SHOWN_AT, at).apply();
+                loadResultMsg = msg == null ? "" : msg;
+                loadResultFps = fps > 0 ? fps : selectedFps;
+                loadCompletionPending = true;
+                if (activityResumed) showLoadCompletionProgress();
+            } else {
+                ui.removeCallbacks(progressCreep);
+                scriptBusy = false;
+                busyAction = null;
+                progressTone = TONE_DANGER;
+                progressBusyStep = false;
+                stopShimmer();
+                updateProgressViews(Math.max(scriptPercent, 26), "载入失败", false);
+                setScriptButtonsEnabled(true);
+                refreshScriptState();
+                showPendingScriptResult();
+                ui.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!scriptBusy) showProgress(false);
+                    }
+                }, 700L);
+            }
+            return;
+        }
+        lastHandledResultAt = at;
+        showPendingScriptResult();
+    }
+
+    /** 回到 App 后进度条从当前位置走到 100%，结束后弹是否重启蛋仔的确认框。 */
+    private void showLoadCompletionProgress() {
+        if (!activityResumed || loadCompletionAnimating) return;
+        loadCompletionAnimating = true;
+        loadCompletionPending = false;
+        ui.removeCallbacks(progressCreep);
+        stopShimmer();
+        scriptBusy = true;
+        busyAction = "load";
+        progressTone = TONE_OK;
+        progressBusyStep = false;
+        showProgress(true);
+        final int token = ++progressToken;
+        final int startPct = Math.max(scriptPercent, 26);
+        ValueAnimator anim = ValueAnimator.ofFloat(startPct, 100f);
+        anim.setDuration(650L);
+        anim.setInterpolator(EMPH);
+        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator a) {
+                if (token != progressToken) return;
+                int pct = Math.round((Float) a.getAnimatedValue());
+                updateProgressViews(pct, "载入完成", false);
+            }
+        });
+        anim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator a) {
+                if (token != progressToken) return;
+                loadCompletionAnimating = false;
+                updateProgressViews(100, "载入完成", false);
+                scriptBusy = false;
+                busyAction = null;
+                progressBusyStep = false;
+                setScriptButtonsEnabled(true);
+                refreshScriptState();
+                if (!activityResumed) {
+                    loadCompletionPending = true;
+                    return;
+                }
+                ui.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token != progressToken) return;
+                        if (!activityResumed) {
+                            loadCompletionPending = true;
+                            return;
+                        }
+                        showProgress(false);
+                        ui.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (token == progressToken && activityResumed) {
+                                    showRestartConfirmDialog(loadResultFps, loadResultMsg);
+                                }
+                            }
+                        }, 180L);
+                    }
+                }, 220L);
+            }
+        });
+        anim.start();
+    }
+
+    /** 载入完成后询问是否重启蛋仔，10 秒倒计时内不确认就不打开。 */
+    private void showRestartConfirmDialog(final int fps, final String msg) {
+        if (!activityResumed) {
+            loadCompletionPending = true;
+            return;
+        }
+        String base = "已载入 " + (fps > 0 ? fps + " 帧" : "补丁") + "。";
+        if (msg != null && (msg.contains("账本") || msg.contains("重建"))) {
+            base = base + "\n" + msg;
+        }
+        String body = base + "\n\n是否立即启动蛋仔使新帧率生效？\n10 秒后自动关闭，不会打开蛋仔。";
+        openModal("载入完成，是否启动蛋仔？", body, "启动蛋仔", new Runnable() {
+            @Override
+            public void run() {
+                launchGameAfterLoad();
+            }
+        });
+        // 倒计时结束的结果是“不启动”，所以倒计时放在「暂不启动」按钮上。
+        modalCancel.setText("暂不启动（10）");
+        restartPromptActive = true;
+        restartCountdown = 10;
+        ui.removeCallbacks(restartCountdownTask);
+        ui.postDelayed(restartCountdownTask, 1000L);
+    }
+
+    private final Runnable restartCountdownTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!restartPromptActive) return;
+            if (modalOverlay == null || modalOverlay.getVisibility() != View.VISIBLE || pendingAction == null) {
+                restartPromptActive = false;
+                return;
+            }
+            restartCountdown--;
+            if (restartCountdown <= 0) {
+                closeModal();
+                return;
+            }
+            modalCancel.setText("暂不启动（" + restartCountdown + "）");
+            ui.postDelayed(this, 1000L);
+        }
+    };
+
+    private void stopRestartCountdown() {
+        restartPromptActive = false;
+        restartCountdown = 0;
+        ui.removeCallbacks(restartCountdownTask);
+    }
+
+    private void launchGameAfterLoad() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(GAME_PKG);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                startActivity(launch);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 输入完全匹配时：同意按钮弹入（对齐 demo noticeBtnPop） */
+    private void animateNoticeReady() {
         if (noticeBtn != null) {
             noticeBtn.animate().cancel();
             noticeBtn.setScaleX(0.92f);
             noticeBtn.setScaleY(0.92f);
-            noticeBtn.setAlpha(0f);
+            noticeBtn.setAlpha(0.4f);
             noticeBtn.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                    .setDuration(300).setInterpolator(SPRING).start();
+                    .setDuration(340).setInterpolator(SPRING).start();
         }
     }
 
     private void shakeNoticeInput() {
-        if (noticeInputBox == null) return;
-        android.animation.ObjectAnimator anim = android.animation.ObjectAnimator.ofFloat(
-                noticeInputBox, "translationX", 0f, -dpF(8), dpF(8), -dpF(6), dpF(6), 0f);
-        anim.setDuration(320);
-        anim.start();
+        if (noticeBoxes != null) noticeBoxes.shakeAll();
     }
 
     private void attemptNoticeAck() {
         if (noticeInput == null || noticeBtn == null) return;
-        String s = noticeInput.getText() == null ? "" : noticeInput.getText().toString();
+        Editable editing = noticeInput.getText();
+        if (editing != null && android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editing) >= 0) return;
+        String s = editing == null ? "" : editing.toString();
         if (!NOTICE_PHRASE.equals(s)) {
             updateNoticeReady();
             if (noticeHint != null) {
@@ -2449,15 +3441,30 @@ public class MainActivity extends Activity {
                     }
                 }).start();
         hideNotice();
+        autoPickDefaultTab();
+        setScriptButtonsEnabled(!scriptBusy);
         toast("已确认风险提示");
         checkUpdate(true);
     }
 
     private void showNotice() {
         if (noticeOverlay == null || noticeCard == null) return;
+        if (noticeInput != null) noticeInput.setText("");
+        if (noticeBoxes != null) noticeBoxes.reset();
         noticeOverlay.animate().cancel();
         noticeCard.animate().cancel();
         noticeOverlay.setVisibility(View.VISIBLE);
+        // 打开声明时从最上方开始；不要自动聚焦底部输入框，否则系统会把长卡片滚到输入框位置
+        if (noticeScroll != null) {
+            noticeScroll.scrollTo(0, 0);
+            noticeScroll.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (noticeScroll != null) noticeScroll.scrollTo(0, 0);
+                }
+            });
+        }
+        if (noticeBoxes != null) noticeBoxes.setCaretBlinking(true);
         noticeOverlay.setAlpha(0f);
         noticeOverlay.animate().alpha(1f).setDuration(220).setInterpolator(EMPH).start();
         noticeCard.setScaleX(0.94f);
@@ -2481,6 +3488,7 @@ public class MainActivity extends Activity {
 
     private void hideNotice() {
         if (noticeOverlay == null) return;
+        if (noticeBoxes != null) noticeBoxes.setCaretBlinking(false);
         noticeOverlay.animate().cancel();
         noticeCard.animate().cancel();
         noticeOverlay.animate().alpha(0f).setDuration(180).setInterpolator(EMPH)
@@ -2527,6 +3535,10 @@ public class MainActivity extends Activity {
         modalBody = tv("", 12.5f, false, C_MUTED);
         modalBody.setLineSpacing(dpF(2), 1.15f);
         modalCard.addView(modalBody, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 7, 0, 0));
+        modalStatusList = new LinearLayout(this);
+        modalStatusList.setOrientation(LinearLayout.VERTICAL);
+        modalStatusList.setVisibility(View.GONE);
+        modalCard.addView(modalStatusList, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 7, 0, 0));
 
         dlBox = new LinearLayout(this);
         dlBox.setOrientation(LinearLayout.VERTICAL);
@@ -2587,6 +3599,8 @@ public class MainActivity extends Activity {
     }
 
     private void openModal(String title, String body, String okText, Runnable onOk) {
+        stopRestartCountdown();
+        statusRowsToken++;
         dlModalMode = false;
         modalOverlay.animate().cancel();
         modalCard.animate().cancel();
@@ -2594,6 +3608,11 @@ public class MainActivity extends Activity {
         modalOpenedAt = android.os.SystemClock.uptimeMillis();
         pendingAction = onOk;
         modalTitle.setText(title);
+        if (modalStatusList != null) {
+            modalStatusList.removeAllViews();
+            modalStatusList.setVisibility(View.GONE);
+        }
+        modalBody.setVisibility(View.VISIBLE);
         modalBody.setText(body);
         modalCancel.setText("取消");
         modalCancel.setVisibility(View.VISIBLE);
@@ -2602,6 +3621,147 @@ public class MainActivity extends Activity {
         if (dlBox != null) dlBox.setVisibility(View.GONE);
         if (dlProgress != null) dlProgress.setActive(false);
         animateModalIn();
+    }
+
+    /** 带彩色状态胶囊的弹窗：内容逐条错峰弹入。 */
+    private void openStatusModal(String title, List<StatusRow> rows, String okText, Runnable onOk) {
+        stopRestartCountdown();
+        dlModalMode = false;
+        modalOverlay.animate().cancel();
+        modalCard.animate().cancel();
+        modalGen++;
+        modalOpenedAt = android.os.SystemClock.uptimeMillis();
+        pendingAction = onOk;
+        modalTitle.setText(title);
+        modalBody.setVisibility(View.GONE);
+        modalCancel.setText("取消");
+        modalCancel.setVisibility(View.VISIBLE);
+        modalOk.setText(okText);
+        modalOk.setVisibility(View.VISIBLE);
+        if (dlBox != null) dlBox.setVisibility(View.GONE);
+        if (dlProgress != null) dlProgress.setActive(false);
+        populateStatusRows(rows);
+        animateModalIn();
+    }
+
+    private void populateStatusRows(List<StatusRow> rows) {
+        statusRowsToken++;
+        final int token = statusRowsToken;
+        modalStatusList.removeAllViews();
+        modalStatusList.setVisibility(View.VISIBLE);
+        final List<View> rowViews = new ArrayList<>();
+        final List<View> chips = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            StatusRow sr = rows.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rowLp.topMargin = dp(9);
+            row.setLayoutParams(rowLp);
+            TextView dot = tv("•", 12.5f, true, C_ACCENT);
+            dot.setGravity(Gravity.TOP);
+            row.addView(dot, new LinearLayout.LayoutParams(dp(14), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            row.addView(content, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (sr.plain) {
+                TextView t = tv(sr.text, 12.5f, false, C_TEXT);
+                t.setLineSpacing(dpF(1.5f), 1.12f);
+                content.addView(t, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else {
+                LinearLayout headerRow = new LinearLayout(this);
+                headerRow.setOrientation(LinearLayout.HORIZONTAL);
+                headerRow.setGravity(Gravity.CENTER_VERTICAL);
+                if (sr.prefix != null && !sr.prefix.isEmpty()) {
+                    headerRow.addView(tv(sr.prefix, 12.5f, false, C_MUTED));
+                }
+                TextView chip = tv(sr.status, 11.5f, true, sr.color);
+                chip.setPadding(dp(8), dp(2), dp(8), dp(2));
+                chip.setBackground(bg(sr.bgColor, 999, 0));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (sr.prefix != null && !sr.prefix.isEmpty()) clp.leftMargin = dp(6);
+                headerRow.addView(chip, clp);
+                if (sr.suffix != null && !sr.suffix.isEmpty()) {
+                    TextView suffix = tv(sr.suffix, 12.5f, false, C_TEXT);
+                    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    slp.leftMargin = dp(5);
+                    headerRow.addView(suffix, slp);
+                }
+                content.addView(headerRow);
+                if (sr.detail != null && !sr.detail.isEmpty()) {
+                    TextView detail = tv(sr.detail, 12f, false, C_MUTED);
+                    detail.setLineSpacing(dpF(1.5f), 1.12f);
+                    content.addView(detail, lpm(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 0, 5, 0, 0));
+                }
+                row.setAlpha(0f);
+                row.setTranslationY(dpF(7));
+                chip.setAlpha(0f);
+                chip.setScaleX(0.78f);
+                chip.setScaleY(0.78f);
+                chips.add(chip);
+            }
+            if (sr.plain) {
+                row.setAlpha(0f);
+                row.setTranslationY(dpF(7));
+            }
+            rowViews.add(row);
+            modalStatusList.addView(row);
+        }
+        modalStatusList.post(new Runnable() {
+            @Override
+            public void run() {
+                if (token != statusRowsToken) return;
+                for (int i = 0; i < rowViews.size(); i++) {
+                    View rv = rowViews.get(i);
+                    rv.animate().alpha(1f).translationY(0f)
+                            .setStartDelay(i * 55L).setDuration(240L).setInterpolator(EMPH).start();
+                }
+                for (int i = 0; i < chips.size(); i++) {
+                    View chip = chips.get(i);
+                    chip.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                            .setStartDelay(70L + i * 55L).setDuration(340L).setInterpolator(SPRING).start();
+                }
+            }
+        });
+    }
+
+    /** 状态胶囊：plain 是普通句子，status 是“前缀 + 彩色胶囊 + 后缀 + 可选说明”。 */
+    private static final class StatusRow {
+        final boolean plain;
+        final String text;
+        final String prefix;
+        final String status;
+        final String suffix;
+        final String detail;
+        final int color;
+        final int bgColor;
+
+        private StatusRow(boolean plain, String text, String prefix, String status,
+                          String suffix, String detail, int color, int bgColor) {
+            this.plain = plain;
+            this.text = text;
+            this.prefix = prefix;
+            this.status = status;
+            this.suffix = suffix;
+            this.detail = detail;
+            this.color = color;
+            this.bgColor = bgColor;
+        }
+
+        static StatusRow plain(String text) {
+            return new StatusRow(true, text, null, null, null, null, 0, 0);
+        }
+
+        static StatusRow status(String prefix, String status, int color, int bgColor,
+                                String suffix, String detail) {
+            return new StatusRow(false, null, prefix, status, suffix, detail, color, bgColor);
+        }
     }
 
     /** 所有弹窗共用：背景淡入 + 卡片弹性放大回弹并上浮就位。 */
@@ -2618,6 +3778,7 @@ public class MainActivity extends Activity {
     }
 
     private void closeModal() {
+        stopRestartCountdown();
         pendingAction = null;
         if (modalOverlay.getVisibility() != View.VISIBLE) return;
         if (dlModalMode && dlProgress != null) dlProgress.setActive(false);

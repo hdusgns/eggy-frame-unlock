@@ -423,6 +423,13 @@ public final class ScriptStore {
         v.hasState = false;
         v.stateValid = false;
         if (origOk) {
+            // 账本丢了，但当前脚本和原版备份逐字节一致，且未检测到本工具补丁：
+            // 可以确定当前就是原版；载入时会用这份原版重新建立账本（不会丢失原版备份）。
+            if (v.curSha.equals(v.origSha) && detectPatched == 0) {
+                v.code = C_ORIGINAL;
+                v.message = "原版脚本（账本已丢失，但当前脚本与原版备份一致，载入时会自动重建账本）";
+                return v;
+            }
             v.code = C_LEDGER_LOST;
             v.message = "找到原版备份但账本丢失/损坏，无法判断当前脚本身份。" + REPAIR_HINT;
             return v;

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.yg.eggy165"
-    android:versionCode="6"
-    android:versionName="1.6">
+    android:versionCode="8"
+    android:versionName="1.8">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
 
@@ -10,7 +10,10 @@
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <!-- 应用内检查更新 / 下载 APK / 调起系统安装器 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 所有按钮点击与滑动滚动的轻震动反馈 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <queries>
         <package android:name="com.netease.party" />
@@ -38,6 +41,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 接收蛋仔进程里的 LSPosed 模块广播回来的真实脚本状态 -->
+        <receiver
+            android:name=".backend.ScriptStateReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.yg.eggy165.ACTION_SCRIPT_STATE" />
+                <action android:name="com.yg.eggy165.ACTION_SCRIPT_RESULT" />
+            </intent-filter>
+        </receiver>
 
         <!-- Shizuku Provider（获取 binder / 自动初始化 Sui） -->
         <provider

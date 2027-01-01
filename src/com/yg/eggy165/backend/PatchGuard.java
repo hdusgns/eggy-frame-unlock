@@ -21,11 +21,36 @@ public final class PatchGuard {
     public static final String TAG = "eggy165";
     /** LSPosed 模式 App ↔ 模块指令通道（libxposed Remote Preferences，App 端可写、模块侧只读） */
     public static final String PREF_GROUP = "eggy165";
+    /** 模块运行在蛋仔进程里，RemotePreferences 只读；状态改用显式广播回传给 App */
+    public static final String STATUS_ACTION = "com.yg.eggy165.ACTION_SCRIPT_STATE";
+    public static final String RESULT_ACTION = "com.yg.eggy165.ACTION_SCRIPT_RESULT";
+    public static final String STATUS_RECEIVER = "com.yg.eggy165.backend.ScriptStateReceiver";
+    public static final String MODULE_PKG = "com.yg.eggy165";
+    /** 模块在蛋仔进程内监听的本地端口，App 用连接成功与否判断蛋仔进程是否在运行 */
+    public static final int ALIVE_PORT = 39827;
+    public static final String KEY_RESULT_OK = "result_ok";
+    public static final String KEY_RESULT_MSG = "result_msg";
+    public static final String KEY_RESULT_CMD = "result_cmd";
+    public static final String KEY_RESULT_FPS = "result_fps";
+    public static final String KEY_RESULT_AT = "result_at";
+    public static final String KEY_RESULT_SHOWN_AT = "result_shown_at";
+    /** App 本地 SharedPreferences 文件（接收模块广播后落盘） */
+    public static final String STATUS_STORE = "eggy165_prefs";
     public static final String KEY_CMD = "cmd";
     public static final String KEY_SEQ = "seq";
     public static final String KEY_LIMIT = "limit";
+    /** 蛋仔进程里的模块回传给 App 的实际脚本状态：-1 未知 / 0 原版 / N 已载入 N 帧补丁 */
+    public static final String KEY_ACTUAL_FPS = "actual_fps";
+    public static final String KEY_ACTUAL_SHA = "actual_sha";
+    public static final String KEY_ACTUAL_AT = "actual_at";
+    public static final String KEY_ACTUAL_VERDICT = "actual_verdict";
+    public static final String KEY_ACTUAL_STATE_VALID = "actual_state_valid";
+    public static final String KEY_ACTUAL_BACKUP_VALID = "actual_backup_valid";
+    public static final String KEY_ACTUAL_AUX_STALE = "actual_aux_stale";
     public static final String CMD_PATCH = "patch";
     public static final String CMD_RESTORE = "restore";
+    /** 点击载入/恢复时先让蛋仔进程里的模块结束蛋仔，再发真正的 patch/restore 指令 */
+    public static final String CMD_KILL = "kill";
     public static final String CMD_SEQ_NAME = ".eggy_frame_unlock_cmd_seq";
     public static final String CACHE_VER = "v2";
     public static final String CACHE_NAME = ".eggy_frame_unlock_cache";

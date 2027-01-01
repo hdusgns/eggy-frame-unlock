@@ -236,18 +236,20 @@ public final class ScriptManager {
                     lockHeld = lockDir();
                     if (!lockHeld) throw new Exception("另一个修补/恢复操作正在进行（若确认没有在运行，请重启本应用）");
 
-                    l.onLog("停止蛋仔");
-                    shell("am force-stop com.netease.party");
-
+                    l.onLog("检查脚本");
                     State st = inspect();
                     if (!st.canRead) throw new Exception(st.detail.isEmpty() ? st.label : st.detail);
                     if (!st.canLoad) throw new Exception(st.detail.isEmpty() ? st.label : st.detail);
 
+                    // 已是目标帧率时不结束蛋仔、不写文件，只回报结果。
                     if (st.verdict == ScriptStore.C_PATCHED && st.fps == fps && !st.auxStale) {
                         l.onLog("已是 " + fps + " 帧补丁版");
                         l.onFinished(true, true, "已是同一帧率，未改动");
                         return;
                     }
+
+                    l.onLog("停止蛋仔");
+                    shell("am force-stop com.netease.party");
 
                     boolean sourceIsOrig = (st.verdict == ScriptStore.C_PATCHED_STALE || st.verdict == ScriptStore.C_PATCHED);
                     String sourcePath = sourceIsOrig ? ORIG : SCRIPT;
@@ -328,8 +330,7 @@ public final class ScriptManager {
                     if (!sw.ok()) throw new Exception("写入账本失败: " + sw.summary());
                     shell("rm -f '" + CACHE + "'");
 
-                    shell("monkey -p com.netease.party -c android.intent.category.LAUNCHER 1");
-                    l.onLog("已启动蛋仔");
+                    // 不自动打开蛋仔：由界面弹「载入完成，是否重启蛋仔？」确认框，确认后才启动。
                     l.onFinished(true, true, "补丁完成");
                 } catch (Throwable t) {
                     l.onLog("失败: " + t.getMessage());
@@ -357,19 +358,13 @@ public final class ScriptManager {
                     lockHeld = lockDir();
                     if (!lockHeld) throw new Exception("另一个修补/恢复操作正在进行（若确认没有在运行，请重启本应用）");
 
-                    l.onLog("停止蛋仔");
-                    shell("am force-stop com.netease.party");
-
                     State st = inspect();
                     if (!st.canRead) throw new Exception(st.detail.isEmpty() ? st.label : st.detail);
 
-                    if (st.patched && st.verdict == ScriptStore.C_PATCHED_STALE) {
-                        // 补丁过期但当前仍是补丁版，照常允许恢复
-                    }
                     if (!st.patched) {
                         if (st.verdict == ScriptStore.C_ORIGINAL || st.verdict == ScriptStore.C_BASE_NEW_VERSION) {
-                            l.onLog("当前已是原版");
-                            l.onFinished(true, false, "当前已是原版");
+                            l.onLog("当前已是原版，无需恢复");
+                            l.onFinished(true, false, "当前已是原版，无需恢复");
                             return;
                         }
                         throw new Exception("当前不是本工具补丁（脚本已变化/未知），已拒绝恢复。" + ScriptStore.REPAIR_HINT);
@@ -379,6 +374,8 @@ public final class ScriptManager {
                     }
                     if (!st.canRestore) throw new Exception("原版备份与账本不一致，已拒绝恢复。" + ScriptStore.REPAIR_HINT);
 
+                    l.onLog("停止蛋仔");
+                    shell("am force-stop com.netease.party");
                     l.onLog("当前状态：" + st.label);
                     l.onLog("恢复原版");
                     String tmp = DOCS + "/.script.npk.tmp." + System.nanoTime();
@@ -389,8 +386,7 @@ public final class ScriptManager {
                     if (!after.equalsIgnoreCase(st.origSha)) throw new Exception("恢复后校验不一致（期望 " + st.origSha + "）");
                     shell("rm -f '" + CACHE + "'");
 
-                    shell("monkey -p com.netease.party -c android.intent.category.LAUNCHER 1");
-                    l.onLog("已启动蛋仔");
+                    // 恢复后不自动打开蛋仔，由用户自行启动。
                     l.onFinished(true, false, "恢复完成");
                 } catch (Throwable t) {
                     l.onLog("失败: " + t.getMessage());

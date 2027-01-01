@@ -1,5 +1,6 @@
 package com.yg.eggy165.backend;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 
 import java.util.ArrayList;
@@ -104,6 +105,48 @@ public final class LspBridge {
         return st;
     }
 
+    /** 蛋仔进程里的模块回报的实际脚本状态（App 无文件权限时用它显示真实帧状态）。 */
+    public static final class ActualState {
+        /** -1 未知 / 0 原版 / N 已载入 N 帧补丁 */
+        public int fps = -1;
+        public String sha = "";
+        public long at = 0L;
+        /** 模块侧 ScriptStore.inspect 的结果码：确认当前脚本身份与账本/备份是否一致 */
+        public int verdict = -1;
+        public boolean stateValid = false;
+        public boolean backupValid = false;
+        public boolean auxStale = false;
+
+        public boolean hasReport() {
+            return at > 0L;
+        }
+    }
+
+    /**
+     * 读取「蛋仔进程里的模块广播回来、并已由 ScriptStateReceiver 落盘」的真实状态。
+     * 模块侧 RemotePreferences 是只读实现，不能再从远程偏好读状态。
+     */
+    public static ActualState readActualState(Context context) {
+        ActualState a = new ActualState();
+        if (context == null) return a;
+        try {
+            SharedPreferences p = context.getSharedPreferences(PatchGuard.STATUS_STORE, Context.MODE_PRIVATE);
+            a.at = p.getLong(PatchGuard.KEY_ACTUAL_AT, 0L);
+            a.sha = p.getString(PatchGuard.KEY_ACTUAL_SHA, "");
+            a.fps = p.getInt(PatchGuard.KEY_ACTUAL_FPS, -1);
+            a.verdict = p.getInt(PatchGuard.KEY_ACTUAL_VERDICT, -1);
+            a.stateValid = p.getBoolean(PatchGuard.KEY_ACTUAL_STATE_VALID, false);
+            a.backupValid = p.getBoolean(PatchGuard.KEY_ACTUAL_BACKUP_VALID, false);
+            a.auxStale = p.getBoolean(PatchGuard.KEY_ACTUAL_AUX_STALE, false);
+            if (a.at <= 0L || a.fps < 0 || (a.fps > 0 && !PatchPipeline.isSupportedFps(a.fps))) {
+                a.fps = -1;
+            }
+        } catch (Throwable t) {
+            a.fps = -1;
+        }
+        return a;
+    }
+
     public interface ScopeRequestCallback {
         void onResult(boolean ok, String message);
     }
@@ -154,7 +197,8 @@ public final class LspBridge {
             notifyListener();
             return false;
         }
-        if (!PatchGuard.CMD_PATCH.equals(cmd) && !PatchGuard.CMD_RESTORE.equals(cmd)) {
+        if (!PatchGuard.CMD_PATCH.equals(cmd) && !PatchGuard.CMD_RESTORE.equals(cmd)
+                && !PatchGuard.CMD_KILL.equals(cmd)) {
             return false;
         }
         if (PatchGuard.CMD_PATCH.equals(cmd) && !PatchPipeline.isSupportedFps(fps)) {

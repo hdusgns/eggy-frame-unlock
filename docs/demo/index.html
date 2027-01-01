@@ -107,11 +107,12 @@
   .state-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
   .state-sub:empty { display: none; }
 
-  .btn { display: grid; place-items: center; width: 100%; height: 50px; border-radius: var(--r-btn); font-size: 15px; font-weight: 700; line-height: 1; background: var(--accent); color: var(--accent-fg); box-shadow: 0 6px 14px rgba(46, 124, 214, .24); }
+  .btn { display: grid; place-items: center; width: 100%; height: 50px; border-radius: var(--r-btn); font-size: 15px; font-weight: 700; line-height: 1; background: var(--accent); color: var(--accent-fg); box-shadow: 0 6px 14px rgba(46, 124, 214, .24); transition: transform .22s var(--spring), opacity .25s ease, filter .28s ease, background-color .28s ease, color .28s ease, box-shadow .28s ease; }
   .btn:active:not(:disabled) { transform: scale(.975); filter: brightness(.92); }
-  .btn:disabled { opacity: .55; cursor: default; box-shadow: none; }
+  .btn:disabled { opacity: .5; cursor: default; box-shadow: none; filter: grayscale(1); transform: scale(.985); }
   .btn-ghost { background: var(--card); color: var(--text); border: 1px solid var(--border); }
-  .btn-ghost:active { background: var(--tonal); }
+  .btn-ghost:active:not(:disabled) { background: var(--tonal); }
+  .btn.is-no-perm { background: var(--bg2); color: var(--muted); border: 1px solid var(--border); opacity: .55; filter: grayscale(1); box-shadow: none; }
 
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .mini { padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; border-radius: 16px; box-shadow: none; }
@@ -147,6 +148,10 @@
   .sm-card { padding: 18px; display: flex; flex-direction: column; }
   .sm-head { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 800; }
   .sm-head .tip-icon { margin-top: 0; }
+  .sm-head-state { margin-left: auto; padding: 3px 9px; border-radius: 999px; background: var(--tonal); color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1.3; white-space: nowrap; transition: color .18s var(--ease-out); }
+  .sm-head-state[data-tone="accent"] { color: var(--accent); }
+  .sm-head-state[data-tone="ok"] { color: var(--ok); }
+  .sm-head-state[data-tone="warn"] { color: var(--warn); }
   .sm-status { margin-top: 10px; font-size: 16px; font-weight: 800; letter-spacing: -.1px; }
   .sm-status[data-tone="accent"] { color: var(--accent); }
   .sm-status[data-tone="ok"] { color: var(--ok); }
@@ -197,7 +202,11 @@
     transform-origin: 50% 0; opacity: 0; visibility: hidden; pointer-events: none;
     transform: translateY(-10px) scale(.94);
     transition: opacity .15s ease, transform .15s ease, visibility 0s linear .16s;
+    max-height: 178px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent;
   }
+  .fps-menu::-webkit-scrollbar { width: 4px; }
+  .fps-menu::-webkit-scrollbar-track { background: transparent; }
+  .fps-menu::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
   .fps-menu.open {
     opacity: 1; visibility: visible; pointer-events: auto;
     transform: translateY(0) scale(1);
@@ -264,7 +273,7 @@
   .modal-card { width: 100%; padding: 18px; border-radius: 22px; background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow); transform: scale(.96); transition: transform .2s ease; }
   .modal.open .modal-card { transform: none; }
   .modal-title { margin: 0; font-size: 16px; font-weight: 800; }
-  .modal-body { margin: 7px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+  .modal-body { margin: 7px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; white-space: pre-line; }
   .modal-actions { display: flex; gap: 8px; margin-top: 16px; }
   .modal-actions .btn { flex: 1; height: 44px; font-size: 14px; border-radius: 12px; box-shadow: none; }
 
@@ -293,7 +302,20 @@
   .notice-input.is-bad { color: var(--danger); border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
 .notice-sec { margin: 11px 0 4px !important; font-size: 12.5px !important; font-weight: 800; color: var(--text) !important; }
 .notice-input-wrap { position: relative; }
-.notice-input-wrap.is-typing .notice-input { animation: noticePop .17s var(--spring); }
+.notice-input-wrap.is-typing .notice-boxes { animation: noticePop .17s var(--spring); }
+.notice-boxes { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; user-select: none; }
+.notice-box { position: relative; aspect-ratio: 1 / 1; height: auto; border-radius: 3px; border: 1.5px solid var(--border); background: var(--bg2); display: flex; align-items: center; justify-content: center; font-family: inherit; font-weight: 400; font-size: 16px; line-height: 1; color: var(--text); transition: border-color .18s ease, background-color .18s ease, color .18s ease, box-shadow .18s ease; }
+.notice-box .ghost { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--faint); opacity: .45; font-weight: 400; pointer-events: none; transition: opacity .14s ease; }
+.notice-box .char { position: relative; z-index: 1; opacity: 0; transform: scale(.72); transition: opacity .12s ease, transform .2s var(--spring); }
+.notice-box.is-filled .ghost { opacity: 0; }
+.notice-box.is-filled .char { opacity: 1; transform: none; }
+.notice-box.is-ok { border-color: var(--ok, #1F7A4D); background: rgba(31,122,77,.12); color: var(--ok, #1F7A4D); box-shadow: 0 0 0 2px rgba(31,122,77,.12); }
+.notice-box.is-bad { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); animation: boxShake .24s ease; }
+.notice-box.is-current:not(.is-filled) { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.notice-box.is-filled.is-ok { animation: boxPop .2s var(--spring); }
+@keyframes boxShake { 0%, 100% { transform: translateX(0); } 30% { transform: translateX(-2px); } 70% { transform: translateX(2px); } }
+@keyframes boxPop { 0% { transform: scale(.94); } 60% { transform: scale(1.06); } 100% { transform: scale(1); } }
+.notice-input-proxy { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; background: transparent; color: transparent; caret-color: transparent; font-size: 16px; outline: none; z-index: 2; }
 @keyframes noticePop { 0% { transform: scale(.985); opacity: .7; } 60% { transform: scale(1.025); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
 @keyframes noticeOk { 0% { transform: scale(.985); } 55% { transform: scale(1.035); } 100% { transform: scale(1); } }
   .notice-hint { min-height: 16px; margin: 5px 2px 8px; font-size: 11.5px; color: var(--faint); }
@@ -375,11 +397,11 @@
               <div class="state-top">
                 <span class="big-icon" id="lspIcon" data-tone="warn" aria-hidden="true"></span>
                 <div>
-                  <div class="state-text" id="lspText">未生效</div>
+                  <div class="state-text" id="lspText">模块未启用</div>
                   <p class="state-sub" id="lspSubText"></p>
                 </div>
               </div>
-              <button class="btn" id="lspBtn"><span id="lspBtnText">去 LSPosed 勾选作用域</span></button>
+              <button class="btn" id="lspBtn"><span id="lspBtnText">启用模块</span></button>
             </div>
             <div class="card mini"><span class="mini-label">作用范围</span><span class="mini-val">仅蛋仔派对</span></div>
           </section>
@@ -409,6 +431,7 @@
             <div class="sm-head">
               <span class="tip-icon" id="smHeadIcon" aria-hidden="true"></span>
               <span>帧率</span>
+              <span class="sm-head-state" id="smHeadState" data-tone="accent">165 帧</span>
             </div>
             <div class="sm-status" id="smStatus" data-tone="accent" hidden></div>
             <div class="sm-detail" id="smDetail" hidden></div>
@@ -493,10 +516,11 @@
             <p>使用本工具前请自行评估风险，并自行承担由此产生的一切后果，包括但不限于账号处罚、数据丢失、设备损坏、游戏体验受影响及其他直接或间接损失。开发者不对上述风险与后果作任何保证或承担责任。若您不同意本声明或无法承担相关风险，请立即退出并卸载本工具。</p>
             <p class="notice-sec">四、其他</p>
             <p>本声明可能随版本更新而调整，最新内容以应用内展示为准。继续使用即视为您已阅读、理解并同意本声明的全部内容。</p>
-            <p class="notice-ack">若继续使用，请确认：<strong>我已明确风险并同意声明</strong>。</p>
-            <label class="notice-label" for="noticeInput">请输入确认语</label>
+            <p class="notice-ack">若继续使用，请确认：<strong>我已知风险并阅读声明</strong>。</p>
+            <label class="notice-label" for="noticeInput">请逐字输入确认语</label>
             <div class="notice-input-wrap" id="noticeWrap">
-              <input class="notice-input" id="noticeInput" type="text" placeholder="请输入确认语" autocomplete="off" autocapitalize="off" spellcheck="false">
+              <div class="notice-boxes" id="noticeBoxes" aria-hidden="true"></div>
+              <input class="notice-input-proxy" id="noticeInput" type="text" maxlength="10" aria-label="按顺序逐字输入确认语" autocomplete="off" autocapitalize="off" spellcheck="false">
             </div>
             <div class="notice-hint" id="noticeHint" aria-live="polite"></div>
             <button class="btn" id="noticeBtn" disabled>同意并继续</button>
@@ -511,7 +535,8 @@
     <div class="demo-panel">
       <label>LSPosed
         <select id="demoLsp">
-          <option value="inactive">未生效</option>
+          <option value="inactive">模块未启用</option>
+          <option value="noScope">已启用 · 未授权作用域</option>
           <option value="active">已生效</option>
         </select>
       </label>
@@ -555,7 +580,8 @@
   };
 
   const LSP = {
-    inactive: { text: '未生效', btn: '去 LSPosed 勾选作用域', tone: 'warn', icon: 'alert' },
+    inactive: { text: '模块未启用', btn: '启用模块', tone: 'warn', icon: 'alert' },
+    noScope: { text: '未授权作用域', btn: '请求作用域', tone: 'warn', icon: 'alert' },
     active: { text: '已生效', btn: '打开蛋仔派对', tone: 'ok', icon: 'shieldCheck' }
   };
   const SHI = {
@@ -575,6 +601,7 @@
     shi: 'authorized',
     shiBusy: false,
     script: 'patched',
+    loadedFps: '165',
     fps: '165',
     busy: false,
     busyAction: null,
@@ -590,14 +617,14 @@
     tabs: $$('.tab'), panels: $$('.panel[data-panel]'), pals: $$('.pal'),
     lspIcon: $('#lspIcon'), lspText: $('#lspText'), lspBtn: $('#lspBtn'), lspBtnText: $('#lspBtnText'),
     shiIcon: $('#shiIcon'), shiText: $('#shiText'), shiBtn: $('#shiBtn'), shiBtnText: $('#shiBtnText'), shiAuthVal: $('#shiAuthVal'),
-    smStatus: $('#smStatus'), smDetail: $('#smDetail'), smProgress: $('#smProgress'), smTrack: $('#smTrack'),
+    smStatus: $('#smStatus'), smDetail: $('#smDetail'), smHeadState: $('#smHeadState'), smProgress: $('#smProgress'), smTrack: $('#smTrack'),
     smFill: $('#smFill'), smNum: $('#smNum'), smLabel: $('#smLabel'), smLoadBtn: $('#smLoadBtn'), smRestoreBtn: $('#smRestoreBtn'),
     smLoadLabel: $('#smLoadLabel'),
     fpsTrigger: $('#fpsTrigger'), fpsMenu: $('#fpsMenu'), fpsNum: $('#fpsNum'), fpsValue: $('#fpsValue'), fpsOpts: $$('.fps-opt'),
     toast: $('#toast'),
     modal: $('#modal'), modalTitle: $('#modalTitle'), modalBody: $('#modalBody'), modalCancel: $('#modalCancel'), modalOk: $('#modalOk'),
     updateLink: $('#updateLink'), demoNewVer: $('#demoNewVer'),
-    notice: $('#notice'), noticeInput: $('#noticeInput'), noticeWrap: $('#noticeWrap'), noticeBtn: $('#noticeBtn'), noticeHint: $('#noticeHint'),
+    notice: $('#notice'), noticeInput: $('#noticeInput'), noticeWrap: $('#noticeWrap'), noticeBtn: $('#noticeBtn'), noticeHint: $('#noticeHint'), noticeBoxes: $('#noticeBoxes'),
     demoLsp: $('#demoLsp'), demoShi: $('#demoShi'), demoScript: $('#demoScript'), demoFail: $('#demoFail'), demoAuto: $('#demoAuto'), demoReset: $('#demoReset'), demoNotice: $('#demoNotice')
   };
 
@@ -637,8 +664,14 @@
   function fpsReduceMotion() {
     return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
-  function fpsHaptic(ms) {
-    if (navigator.vibrate && !fpsReduceMotion()) { try { navigator.vibrate(ms || 6); } catch (e) {} }
+  /* 所有按钮、点击与滑动滚动的轻震动反馈（45ms 节流，与原生一致） */
+  let lastHaptic = 0;
+  function haptic(ms) {
+    if (!navigator.vibrate || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    const now = Date.now();
+    if (now - lastHaptic < 45) return;
+    lastHaptic = now;
+    try { navigator.vibrate(ms || 6); } catch (e) {}
   }
   function fpsRipple(el, ev) {
     if (fpsReduceMotion()) return;
@@ -660,6 +693,10 @@
     els.fpsTrigger.setAttribute('aria-expanded', v ? 'true' : 'false');
     els.fpsMenu.classList.toggle('open', v);
     els.fpsMenu.setAttribute('aria-hidden', v ? 'false' : 'true');
+    if (v) {
+      const sel = els.fpsOpts.find(o => o.getAttribute('data-fps') === state.fps);
+      if (sel) requestAnimationFrame(() => { try { sel.scrollIntoView({ block: 'nearest' }); } catch (e) {} });
+    }
   }
   function syncFpsUi(animate) {
     els.fpsNum.textContent = state.fps;
@@ -686,7 +723,6 @@
     els.fpsValue.classList.remove('pulse'); void els.fpsValue.offsetWidth; els.fpsValue.classList.add('pulse');
     els.smLoadLabel.classList.remove('swap'); void els.smLoadLabel.offsetWidth; els.smLoadLabel.classList.add('swap');
     renderScript();
-    fpsHaptic(8);
     setFpsOpen(false);
   }
 
@@ -749,7 +785,19 @@
 
   function onLspBtn() {
     if (state.lsp === 'active') { toast('已打开蛋仔派对'); return; }
-    toast('已打开 LSPosed 管理器');
+    if (state.lsp === 'noScope') {
+      toast('已向 LSPosed 请求蛋仔派对作用域');
+      after(800, () => {
+        if (state.lsp !== 'noScope') return;
+        state.lsp = 'active';
+        els.demoLsp.value = 'active';
+        renderLsp();
+        renderScript();
+        toast('作用域已授权，模块已生效');
+      });
+      return;
+    }
+    toast('已打开 LSPosed 管理器（请启用模块）');
   }
 
   /* ===== 权限窗口：Shizuku ===== */
@@ -777,26 +825,45 @@
       state.shi = 'authorized';
       els.demoShi.value = 'authorized';
       renderShi();
+      renderScript();
       toast('Shizuku 已授权');
     });
   }
 
   /* ===== 共享：脚本管理 ===== */
+  /** 只要 LSPosed 已生效、Shizuku 已授权或 root 已授权，就允许操作脚本；LSPosed 优先默认页，否则 Shizuku 页。 */
+  function hasPermission() { return state.lsp === 'active' || state.shi === 'authorized'; }
+  function pickDefaultTab() {
+    if (state.lsp === 'active') return 'lsposed';
+    if (state.shi === 'authorized') return 'shizuku';
+    return 'lsposed';
+  }
   function scriptModel() {
     const fps = state.fps;
     if (state.script === 'patched') {
-      return { status: fps + ' 帧补丁版', detail: '上限 ' + fps + ' 帧 · 高 / 节能两档保持不变', tone: 'accent' };
+      const loaded = state.loadedFps;
+      return { status: loaded + ' 帧补丁版', detail: '上限 ' + loaded + ' 帧 · 高 / 节能两档保持不变', tone: 'accent', head: loaded + ' 帧' };
     }
     if (state.script === 'original') {
-      return { status: '原版', detail: '未打补丁 · 可安全载入 ' + fps + ' 帧', tone: 'ok' };
+      return { status: '原版', detail: '未打补丁 · 可安全载入 ' + fps + ' 帧', tone: 'ok', head: '原版' };
     }
-    return { status: '未知（脚本已变化）', detail: '热更后需要重新载入 ' + fps + ' 帧', tone: 'warn' };
+    return { status: '未知（脚本已变化）', detail: '热更后需要重新载入 ' + fps + ' 帧', tone: 'warn', head: '未知' };
   }
   function renderScript() {
     const m = scriptModel();
     swapText(els.smStatus, m.status);
     els.smStatus.dataset.tone = m.tone;
+    els.smHeadState.textContent = m.head;
+    els.smHeadState.dataset.tone = m.tone;
     swapText(els.smDetail, m.detail);
+    const allowed = hasPermission() && !state.busy;
+    const noPerm = !hasPermission();
+    els.smLoadBtn.disabled = !allowed;
+    els.smRestoreBtn.disabled = !allowed;
+    els.smLoadBtn.classList.toggle('is-no-perm', noPerm);
+    els.smRestoreBtn.classList.toggle('is-no-perm', noPerm);
+    els.smLoadBtn.setAttribute('aria-disabled', allowed ? 'false' : 'true');
+    els.smRestoreBtn.setAttribute('aria-disabled', allowed ? 'false' : 'true');
   }
 
   function setProgress(p, label, busyStep) {
@@ -810,10 +877,14 @@
     clearTimers();
     els.smTrack.classList.remove('busy');
     state.busy = false;
-    els.smLoadBtn.disabled = false;
-    els.smRestoreBtn.disabled = false;
+    renderScript();
     if (ok) {
-      state.script = state.busyAction === 'load' ? 'patched' : 'original';
+      if (state.busyAction === 'load') {
+        state.script = 'patched';
+        state.loadedFps = state.fps;
+      } else {
+        state.script = 'original';
+      }
       els.smProgress.dataset.phase = 'success';
       els.smProgress.hidden = true;
       renderScript();
@@ -875,18 +946,26 @@
 
   function askLoad() {
     if (state.busy) return;
+    if (!hasPermission()) { toast('需要先让 LSPosed 或 Shizuku 获得权限'); return; }
     const fps = state.fps;
     openModal('载入 ' + fps + ' 帧补丁？',
-      '会强制停止蛋仔（对局中会掉线）。如果当前是原版，会先备份为 .eggy_frame_unlock_orig，再写入 ' + fps + ' 帧补丁；如果之前打过其它帧率，会先从原版备份还原再重新打。',
+      '• 会强制停止蛋仔（对局中会掉线）。\n'
+      + '• 当前是原版时，会先备份为 .eggy_frame_unlock_orig，再写入 ' + fps + ' 帧补丁。\n'
+      + '• 之前打过其它帧率时，会先从原版备份还原，再重新打补丁。\n'
+      + '• 账本或备份对不上时不会写入，需先修复客户端。',
       '载入', () => runScript('load'));
   }
 
   function askRestore() {
     if (state.busy) return;
+    if (!hasPermission()) { toast('需要先让 LSPosed 或 Shizuku 获得权限'); return; }
     if (state.script === 'original') { toast('当前已是原版脚本'); return; }
     if (state.script === 'unknown') { toast('脚本已变化，没有可用的原版备份'); return; }
     openModal('恢复原版脚本？',
-      '会强制停止蛋仔，把 .eggy_frame_unlock_orig 原版备份写回 script.npk，并清除补丁缓存标记。',
+      '• 会强制停止蛋仔。\n'
+      + '• 校验通过后，把 .eggy_frame_unlock_orig 原版备份写回 script.npk。\n'
+      + '• 同时清除补丁缓存标记。\n'
+      + '• 若原版备份与账本不一致，会拒绝恢复，需先修复客户端。',
       '恢复', () => runScript('restore'));
   }
 
@@ -909,25 +988,53 @@
 
   /* ===== 首次启动：免责声明与风险提示（输入确认语后才可使用） ===== */
   const NOTICE_KEY = 'eggy165_notice_v1';
-  const NOTICE_PHRASE = '我已明确风险并同意声明';
+  const NOTICE_PHRASE = '我已知风险并阅读声明';
   let noticeLastLen = -1;
   let noticeWasReady = false;
   let noticeTypingTimer = null;
   let noticeOkTimer = null;
+  const NOTICE_CHARS = Array.from(NOTICE_PHRASE);
+  const noticeBoxEls = [];
+  function buildNoticeBoxes() {
+    if (!els.noticeBoxes) return;
+    els.noticeBoxes.innerHTML = '';
+    noticeBoxEls.length = 0;
+    NOTICE_CHARS.forEach((ch) => {
+      const box = document.createElement('span');
+      box.className = 'notice-box';
+      const ghost = document.createElement('span');
+      ghost.className = 'ghost';
+      ghost.textContent = ch;
+      const val = document.createElement('span');
+      val.className = 'char';
+      box.appendChild(ghost);
+      box.appendChild(val);
+      els.noticeBoxes.appendChild(box);
+      noticeBoxEls.push({ box: box, char: val });
+    });
+  }
   function noticeReady() {
-    const v = els.noticeInput.value;
-    const ok = v === NOTICE_PHRASE;
+    const v = Array.from(els.noticeInput.value);
+    const ok = v.length === NOTICE_CHARS.length && v.join('') === NOTICE_PHRASE;
     els.noticeBtn.disabled = !ok;
     els.noticeBtn.setAttribute('aria-disabled', ok ? 'false' : 'true');
     let wrong = false;
-    for (let i = 0; i < v.length; i++) {
-      if (i >= NOTICE_PHRASE.length || v[i] !== NOTICE_PHRASE[i]) { wrong = true; break; }
+    for (let i = 0; i < NOTICE_CHARS.length; i++) {
+      const el = noticeBoxEls[i];
+      if (!el) continue;
+      const filled = i < v.length;
+      const match = filled && v[i] === NOTICE_CHARS[i];
+      const bad = filled && !match;
+      if (bad) wrong = true;
+      el.char.textContent = filled ? v[i] : '';
+      el.box.classList.toggle('is-filled', filled);
+      el.box.classList.toggle('is-ok', match);
+      el.box.classList.toggle('is-bad', bad);
+      el.box.classList.toggle('is-current', i === v.length);
     }
     els.noticeInput.setAttribute('aria-invalid', wrong ? 'true' : 'false');
-    els.noticeInput.classList.toggle('is-ok', ok);
-    els.noticeInput.classList.toggle('is-bad', wrong && !ok);
     els.noticeHint.dataset.tone = wrong ? 'danger' : '';
-    els.noticeHint.textContent = v.length === 0 ? '' : (wrong ? '红色字是错字，请删除后重新输入。' : (ok ? '' : '请继续输入完整确认语。'));
+    els.noticeHint.textContent = v.length === 0 ? '' : (wrong ? '红框是错字，请删除后重新输入。' : (ok ? '' : '请继续输入完整确认语。'));
     if (v.length !== noticeLastLen) {
       noticeLastLen = v.length;
       const wrap = els.noticeWrap;
@@ -941,9 +1048,6 @@
     }
     if (ok && !noticeWasReady) {
       noticeWasReady = true;
-      els.noticeInput.classList.remove('is-ok');
-      void els.noticeInput.offsetWidth;
-      els.noticeInput.classList.add('is-ok');
       els.noticeBtn.classList.remove('is-ready-pop');
       void els.noticeBtn.offsetWidth;
       els.noticeBtn.classList.add('is-ready-pop');
@@ -975,6 +1079,8 @@
     try { localStorage.setItem(NOTICE_KEY, '1'); } catch (e) {}
     els.notice.classList.remove('open');
     els.notice.setAttribute('aria-hidden', 'true');
+    const targetTab = pickDefaultTab();
+    if (state.tab !== targetTab) setTab(targetTab);
     toast('已确认风险提示');
     runUpdateCheck(true);
   }
@@ -987,6 +1093,7 @@
     state.lsp = els.demoLsp.value;
     if (state.tab !== 'lsposed') setTab('lsposed');
     renderLsp();
+    renderScript();
     toast('演示：LSPosed ' + LSP[state.lsp].text);
   }
   function onDemoShi() {
@@ -995,6 +1102,7 @@
     state.shi = els.demoShi.value;
     if (state.tab !== 'shizuku') setTab('shizuku');
     renderShi();
+    renderScript();
     toast('演示：Shizuku ' + SHI[state.shi].text);
   }
   function onDemoScript() {
@@ -1015,14 +1123,13 @@
     state.shi = 'authorized'; els.demoShi.value = 'authorized';
     state.shiBusy = false;
     state.script = 'patched'; els.demoScript.value = 'patched';
+    state.loadedFps = '165';
     state.fps = '165';
     state.busy = false; state.busyAction = null;
     state.failDemo = false; els.demoFail.setAttribute('aria-pressed', 'false');
     els.smProgress.hidden = true;
     els.smTrack.classList.remove('busy');
-    els.smLoadBtn.disabled = false;
-    els.smRestoreBtn.disabled = false;
-    setTab('lsposed', true);
+    setTab(pickDefaultTab(), true);
     setFpsOpen(false);
     syncFpsUi(false);
     renderLsp(); renderShi(); renderScript();
@@ -1037,6 +1144,21 @@
     after(500, () => { if (!state.busy) runScript('load'); });
   }
 
+  /* ===== 振动反馈：任意按下 + 滚动 ===== */
+  document.addEventListener('pointerdown', (ev) => {
+    const t = ev.target;
+    const btn = t && t.closest ? t.closest('button, [role="button"], select, input, label, .modal, .fps-opt, .fps-trigger') : null;
+    if (btn && !btn.disabled) haptic(btn.classList && btn.classList.contains('modal') ? 3 : 6);
+    else haptic(3);
+  }, true);
+  let lastScrollHaptic = 0;
+  document.addEventListener('scroll', () => {
+    const now = Date.now();
+    if (now - lastScrollHaptic < 45) return;
+    lastScrollHaptic = now;
+    haptic(3);
+  }, true);
+
   /* ===== 事件 ===== */
   els.tabs.forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
   els.pals.forEach(b => b.addEventListener('click', () => setPal(b.dataset.pal)));
@@ -1046,7 +1168,6 @@
   els.smRestoreBtn.addEventListener('click', askRestore);
   els.fpsTrigger.addEventListener('click', (ev) => {
     fpsRipple(els.fpsTrigger, ev);
-    fpsHaptic(5);
     setFpsOpen(!fpsOpen);
   });
   els.fpsOpts.forEach(o => {
@@ -1065,9 +1186,9 @@
     after(silent ? 600 : 900, () => {
       state.updateChecking = false;
       if (state.newVerDemo) {
-        openModal('发现新版本 v1.7', '当前版本：v1.6\n最新版本：v1.7', '下载并安装', () => toast('演示：开始应用内下载'));
+        openModal('发现新版本 v1.8', '当前版本：v1.7\n最新版本：v1.8', '下载并安装', () => toast('演示：开始应用内下载'));
       } else if (!silent) {
-        toast('当前已是最新版本（v1.6）');
+        toast('当前已是最新版本（v1.7）');
       }
     });
   }
@@ -1079,7 +1200,10 @@
   els.modalCancel.addEventListener('click', closeModal);
   els.modalOk.addEventListener('click', () => { const cb = pending; closeModal(); if (cb) cb(); });
   els.modal.addEventListener('click', (e) => { if (e.target === els.modal) closeModal(); });
-  els.noticeInput.addEventListener('input', noticeReady);
+  let noticeComposing = false;
+  els.noticeInput.addEventListener('compositionstart', () => { noticeComposing = true; });
+  els.noticeInput.addEventListener('compositionend', () => { noticeComposing = false; noticeReady(); });
+  els.noticeInput.addEventListener('input', () => { if (!noticeComposing) noticeReady(); });
   els.noticeInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); if (noticeReady()) ackNotice(); }
   });
@@ -1142,7 +1266,10 @@
   renderLsp();
   renderShi();
   renderScript();
-  if (noticeWasAcked()) { state.noticeAck = true; } else { showNotice(); }
+  setTab(pickDefaultTab(), true);
+  buildNoticeBoxes();
+  const forceNotice = /[?&]notice=1/.test(location.search);
+  if (noticeWasAcked() && !forceNotice) { state.noticeAck = true; } else { showNotice(); }
   if (state.noticeAck) runUpdateCheck(true);
 })();
 </script>
