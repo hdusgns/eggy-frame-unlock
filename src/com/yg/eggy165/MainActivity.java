@@ -1335,7 +1335,7 @@ public class MainActivity extends Activity {
     private void checkUpdate(final boolean silent) {
         if (updateChecking) { if (!silent) toast("正在检查更新…"); return; }
         updateChecking = true;
-        if (!silent) openModal("检查更新", "正在向 GitHub 查询最新版本…", "关闭", null);
+        if (!silent) toast("正在检查更新…");
         final String local = localVersionName();
         new Thread(new Runnable() {
             @Override
@@ -1398,7 +1398,7 @@ public class MainActivity extends Activity {
                                     });
                                 }
                             } else if (!silent) {
-                                openModal("检查更新", "当前已是最新版本（" + local + "）。", "知道了", null);
+                                toast("当前已是最新版本（" + local + "）");
                             }
                         }
                     });
@@ -1407,13 +1407,7 @@ public class MainActivity extends Activity {
                     if (!silent) runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            openModal("检查更新失败",
-                                    "无法获取更新信息：" + t.getClass().getSimpleName()
-                                            + (t.getMessage() == null ? "" : " " + t.getMessage())
-                                            + "\n请检查网络后重试。",
-                                    "重试", new Runnable() {
-                                        @Override public void run() { checkUpdate(); }
-                                    });
+                            toast("检查更新失败，请检查网络后重试");
                         }
                     });
                 }
