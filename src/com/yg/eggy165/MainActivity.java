@@ -548,8 +548,6 @@ public class MainActivity extends Activity {
                 openUrl(REPO_URL);
             }
         });
-        actions.addView(gh);
-
         TextView checkUpdate = tv("检查更新", 12.5f, true, C_MUTED);
         checkUpdate.setGravity(Gravity.CENTER);
         checkUpdate.setPadding(dp(8), dp(6), dp(4), dp(6));
@@ -563,6 +561,7 @@ public class MainActivity extends Activity {
             }
         });
         actions.addView(checkUpdate);
+        actions.addView(gh);
         headerView.addView(actions, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return headerView;
