@@ -185,7 +185,8 @@ public class MainActivity extends Activity {
     private LinearLayout noticeCard;
     private EditText noticeInput;
     private FrameLayout noticeInputBox;
-    private TextView noticeMask;
+    private int noticeLastLen = -1;
+    private boolean noticeWasReady = false;
     private TextView noticeBtn, noticeHint;
     private boolean noticeAcked = false;
 
@@ -1857,8 +1858,13 @@ public class MainActivity extends Activity {
 
         noticeInput = new EditText(this);
         noticeInput.setHint("");
-        noticeInput.setTextColor(Color.TRANSPARENT);
-        noticeInput.setTextSize(15f);
+        noticeInput.setTextColor(C_TEXT);
+        noticeInput.setTextSize(18f);
+        noticeInput.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        noticeInput.setLetterSpacing(0.08f);
+        noticeInput.setGravity(Gravity.CENTER_VERTICAL);
+        noticeInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         noticeInput.setSingleLine(true);
         noticeInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
         noticeInput.setPadding(dp(14), dp(13), dp(14), dp(13));
@@ -1879,17 +1885,6 @@ public class MainActivity extends Activity {
             }
         });
         noticeInputBox.addView(noticeInput, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
-
-        noticeMask = new TextView(this);
-        noticeMask.setTextSize(15f);
-        noticeMask.setSingleLine(true);
-        noticeMask.setGravity(Gravity.CENTER_VERTICAL);
-        noticeMask.setPadding(dp(14), dp(13), dp(14), dp(13));
-        noticeMask.setClickable(false);
-        noticeMask.setFocusable(false);
-        noticeMask.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        noticeInputBox.addView(noticeMask, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
 
         noticeCard.addView(noticeInputBox, lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(50), 0, 8, 0, 0));
@@ -1931,7 +1926,6 @@ public class MainActivity extends Activity {
         boolean ready = NOTICE_PHRASE.equals(s);
         noticeBtn.setEnabled(ready);
         noticeBtn.setAlpha(ready ? 1f : 0.45f);
-        renderNoticeMask();
         boolean hasWrong = false;
         for (int i = 0; i < s.length(); i++) {
             if (i >= NOTICE_PHRASE.length() || s.charAt(i) != NOTICE_PHRASE.charAt(i)) {
@@ -1939,38 +1933,71 @@ public class MainActivity extends Activity {
                 break;
             }
         }
+        noticeInput.setTextColor(ready ? C_OK : (hasWrong ? C_DANGER : C_TEXT));
+        if (noticeInputBox != null) {
+            noticeInputBox.setBackground(bg(C_CARD, 12, ready ? C_OK : (hasWrong ? C_DANGER : C_ACCENT), 1.5f));
+        }
+        if (s.length() != noticeLastLen) {
+            noticeLastLen = s.length();
+            animateNoticeTyping();
+        }
+        if (ready && !noticeWasReady) {
+            noticeWasReady = true;
+            animateNoticeReady();
+        } else if (!ready) {
+            noticeWasReady = false;
+        }
         if (!ready && s.length() > 0) {
             if (noticeHint.getVisibility() != View.VISIBLE) {
                 noticeHint.setVisibility(View.VISIBLE);
                 noticeHint.setAlpha(0f);
                 noticeHint.animate().alpha(1f).setDuration(150).start();
             }
-            noticeHint.setText(hasWrong ? "红色圆点是错字，请删除后重新输入。" : "请继续输入完整确认语。");
+            noticeHint.setText(hasWrong ? "红色字是错字，请删除后重新输入。" : "请继续输入完整确认语。");
         } else if (noticeHint.getVisibility() == View.VISIBLE) {
             noticeHint.setVisibility(View.GONE);
         }
+    }
+
+    /** 每敲/删一个字：输入框轻微回弹，输入文字淡入到清晰 */
+    private void animateNoticeTyping() {
+        if (noticeInput == null) return;
+        noticeInput.animate().cancel();
+        noticeInput.setScaleX(1.03f);
+        noticeInput.setScaleY(1.03f);
+        noticeInput.setAlpha(0.72f);
+        noticeInput.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                .setDuration(170).setInterpolator(SPRING).start();
         if (noticeInputBox != null) {
-            noticeInputBox.setBackground(bg(C_CARD, 12, ready ? C_OK : (hasWrong ? C_DANGER : C_ACCENT), 1.5f));
+            noticeInputBox.animate().cancel();
+            noticeInputBox.setTranslationY(dpF(-1.5f));
+            noticeInputBox.animate().translationY(0f).setDuration(200).setInterpolator(EMPH).start();
         }
     }
 
-    private void renderNoticeMask() {
-        if (noticeMask == null || noticeInput == null) return;
-        String s = noticeInput.getText() == null ? "" : noticeInput.getText().toString();
-        SpannableStringBuilder sb = new SpannableStringBuilder();
-        int n = s.length();
-        for (int i = 0; i < n; i++) {
-            boolean ok = i < NOTICE_PHRASE.length() && s.charAt(i) == NOTICE_PHRASE.charAt(i);
-            int start = sb.length();
-            sb.append("●");
-            sb.setSpan(new ForegroundColorSpan(ok ? C_OK : C_DANGER), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    /** 输入完全匹配时：输入框绿框一次呼吸脉冲 + 按钮从缩到弹 */
+    private void animateNoticeReady() {
+        if (noticeInputBox != null) {
+            noticeInputBox.animate().cancel();
+            noticeInputBox.setScaleX(0.985f);
+            noticeInputBox.setScaleY(0.985f);
+            noticeInputBox.animate().scaleX(1.035f).scaleY(1.035f).setDuration(120).setInterpolator(EMPH)
+                    .withEndAction(new Runnable() {
+                        @Override public void run() {
+                            if (noticeInputBox == null) return;
+                            noticeInputBox.animate().scaleX(1f).scaleY(1f)
+                                    .setDuration(240).setInterpolator(SPRING).start();
+                        }
+                    }).start();
         }
-        if (n < NOTICE_PHRASE.length()) {
-            int start = sb.length();
-            sb.append(NOTICE_PHRASE.substring(n));
-            sb.setSpan(new ForegroundColorSpan(C_FAINT), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (noticeBtn != null) {
+            noticeBtn.animate().cancel();
+            noticeBtn.setScaleX(0.92f);
+            noticeBtn.setScaleY(0.92f);
+            noticeBtn.setAlpha(0f);
+            noticeBtn.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                    .setDuration(300).setInterpolator(SPRING).start();
         }
-        noticeMask.setText(sb);
     }
 
     private void shakeNoticeInput() {
@@ -2022,6 +2049,18 @@ public class MainActivity extends Activity {
         noticeCard.setScaleY(0.94f);
         noticeCard.setTranslationY(dpF(14));
         noticeCard.animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(300).setInterpolator(SPRING).start();
+        if (noticeInput != null) {
+            noticeInput.setAlpha(1f);
+            noticeInput.setScaleX(1f);
+            noticeInput.setScaleY(1f);
+        }
+        if (noticeInputBox != null) {
+            noticeInputBox.setScaleX(1f);
+            noticeInputBox.setScaleY(1f);
+            noticeInputBox.setTranslationY(0f);
+        }
+        noticeLastLen = -1;
+        noticeWasReady = false;
         updateNoticeReady();
     }
 

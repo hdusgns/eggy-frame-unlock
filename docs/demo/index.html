@@ -282,20 +282,21 @@
   .notice-ack { margin: 12px 0 0 !important; padding: 10px 12px; border-radius: 14px; background: var(--tonal); font-size: 12.5px !important; color: var(--text); }
   .notice-ack strong { color: var(--accent); font-weight: 800; letter-spacing: .2px; }
   .notice-label { display: block; margin: 12px 0 6px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
-  .notice-input { width: 100%; height: 46px; padding: 0 13px; border-radius: 13px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); font: inherit; font-size: 14px; outline: none; transition: border-color .2s ease, box-shadow .2s ease; }
-  .notice-input::placeholder { color: var(--faint); }
+  .notice-input { width: 100%; height: 48px; padding: 0 13px; border-radius: 13px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif; font-weight: 700; font-size: 17px; letter-spacing: .07em; text-align: center; caret-color: var(--accent); outline: none; transition: border-color .2s ease, box-shadow .2s ease, color .2s ease, transform .18s var(--spring); }
+  .notice-input::placeholder { color: var(--faint); font-weight: 400; letter-spacing: .02em; }
   .notice-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .notice-input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+  .notice-input.is-ok { color: var(--ok, #1F7A4D); border-color: var(--ok, #1F7A4D); box-shadow: 0 0 0 3px rgba(31,122,77,.14); animation: noticeOk .44s var(--spring); }
+  .notice-input.is-bad { color: var(--danger); border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
 .notice-sec { margin: 11px 0 4px !important; font-size: 12.5px !important; font-weight: 800; color: var(--text) !important; }
 .notice-input-wrap { position: relative; }
-.notice-input-wrap .notice-input { color: transparent; caret-color: var(--text); background: var(--card); }
-.notice-mask { position: absolute; left: 0; right: 0; top: 0; height: 46px; display: flex; align-items: center; padding: 0 13px; font-size: 14px; white-space: nowrap; overflow: hidden; pointer-events: none; }
-.notice-mask .ok { color: var(--ok, #1F7A4D); }
-.notice-mask .bad { color: var(--danger); }
-.notice-mask .rest { color: var(--faint); }
+.notice-input-wrap.is-typing .notice-input { animation: noticePop .17s var(--spring); }
+@keyframes noticePop { 0% { transform: scale(.985); opacity: .7; } 60% { transform: scale(1.025); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes noticeOk { 0% { transform: scale(.985); } 55% { transform: scale(1.035); } 100% { transform: scale(1); } }
   .notice-hint { min-height: 16px; margin: 5px 2px 8px; font-size: 11.5px; color: var(--faint); }
   .notice-hint[data-tone="danger"] { color: var(--danger); }
-  .notice .btn { height: 48px; margin-top: 2px; }
+  .notice .btn { height: 48px; margin-top: 2px; transition: transform .22s var(--spring), opacity .2s ease, background .2s ease; }
+  .notice .btn.is-ready-pop { animation: noticeBtnPop .34s var(--spring); }
+  @keyframes noticeBtnPop { 0% { transform: scale(.92); opacity: .4; } 65% { transform: scale(1.03); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
 
   /* 演示控制（不显眼） */
   .repo-links { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 4px; padding: 8px 2px 2px; font-size: 12.5px; }
@@ -501,9 +502,8 @@
             <p>本声明可能随版本更新而调整，最新内容以应用内展示为准。继续使用即视为您已阅读、理解并同意本声明的全部内容。</p>
             <p class="notice-ack">若继续使用，请确认：<strong>我已明确风险并同意声明</strong>。</p>
             <label class="notice-label" for="noticeInput">请输入确认语</label>
-            <div class="notice-input-wrap">
-              <input class="notice-input" id="noticeInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-              <div class="notice-mask" id="noticeMask" aria-hidden="true"></div>
+            <div class="notice-input-wrap" id="noticeWrap">
+              <input class="notice-input" id="noticeInput" type="text" placeholder="请输入确认语" autocomplete="off" autocapitalize="off" spellcheck="false">
             </div>
             <div class="notice-hint" id="noticeHint" aria-live="polite"></div>
             <button class="btn" id="noticeBtn" disabled>同意并继续</button>
@@ -600,7 +600,7 @@
     fpsTrigger: $('#fpsTrigger'), fpsMenu: $('#fpsMenu'), fpsNum: $('#fpsNum'), fpsValue: $('#fpsValue'), fpsOpts: $$('.fps-opt'),
     toast: $('#toast'),
     modal: $('#modal'), modalTitle: $('#modalTitle'), modalBody: $('#modalBody'), modalCancel: $('#modalCancel'), modalOk: $('#modalOk'),
-    notice: $('#notice'), noticeInput: $('#noticeInput'), noticeMask: $('#noticeMask'), noticeBtn: $('#noticeBtn'), noticeHint: $('#noticeHint'),
+    notice: $('#notice'), noticeInput: $('#noticeInput'), noticeWrap: $('#noticeWrap'), noticeBtn: $('#noticeBtn'), noticeHint: $('#noticeHint'),
     demoLsp: $('#demoLsp'), demoShi: $('#demoShi'), demoScript: $('#demoScript'), demoFail: $('#demoFail'), demoAuto: $('#demoAuto'), demoReset: $('#demoReset'), demoNotice: $('#demoNotice')
   };
 
@@ -913,31 +913,48 @@
   /* ===== 首次启动：免责声明与风险提示（输入确认语后才可使用） ===== */
   const NOTICE_KEY = 'eggy165_notice_v1';
   const NOTICE_PHRASE = '我已明确风险并同意声明';
-  function renderNoticeMask() {
-    if (!els.noticeMask) return;
-    const v = els.noticeInput.value;
-    let html = '';
-    for (let i = 0; i < v.length; i++) {
-      const ok = i < NOTICE_PHRASE.length && v[i] === NOTICE_PHRASE[i];
-      html += '<span class="' + (ok ? 'ok' : 'bad') + '">●</span>';
-    }
-    if (v.length < NOTICE_PHRASE.length) {
-      html += '<span class="rest">' + NOTICE_PHRASE.slice(v.length) + '</span>';
-    }
-    els.noticeMask.innerHTML = html;
-  }
+  let noticeLastLen = -1;
+  let noticeWasReady = false;
+  let noticeTypingTimer = null;
+  let noticeOkTimer = null;
   function noticeReady() {
     const v = els.noticeInput.value;
     const ok = v === NOTICE_PHRASE;
     els.noticeBtn.disabled = !ok;
+    els.noticeBtn.setAttribute('aria-disabled', ok ? 'false' : 'true');
     let wrong = false;
     for (let i = 0; i < v.length; i++) {
       if (i >= NOTICE_PHRASE.length || v[i] !== NOTICE_PHRASE[i]) { wrong = true; break; }
     }
     els.noticeInput.setAttribute('aria-invalid', wrong ? 'true' : 'false');
+    els.noticeInput.classList.toggle('is-ok', ok);
+    els.noticeInput.classList.toggle('is-bad', wrong && !ok);
     els.noticeHint.dataset.tone = wrong ? 'danger' : '';
-    els.noticeHint.textContent = v.length === 0 ? '' : (wrong ? '红色圆点是错字，请删除后重新输入。' : (ok ? '' : '请继续输入完整确认语。'));
-    renderNoticeMask();
+    els.noticeHint.textContent = v.length === 0 ? '' : (wrong ? '红色字是错字，请删除后重新输入。' : (ok ? '' : '请继续输入完整确认语。'));
+    if (v.length !== noticeLastLen) {
+      noticeLastLen = v.length;
+      const wrap = els.noticeWrap;
+      if (wrap) {
+        wrap.classList.remove('is-typing');
+        void wrap.offsetWidth;
+        wrap.classList.add('is-typing');
+        clearTimeout(noticeTypingTimer);
+        noticeTypingTimer = setTimeout(() => wrap.classList.remove('is-typing'), 220);
+      }
+    }
+    if (ok && !noticeWasReady) {
+      noticeWasReady = true;
+      els.noticeInput.classList.remove('is-ok');
+      void els.noticeInput.offsetWidth;
+      els.noticeInput.classList.add('is-ok');
+      els.noticeBtn.classList.remove('is-ready-pop');
+      void els.noticeBtn.offsetWidth;
+      els.noticeBtn.classList.add('is-ready-pop');
+      clearTimeout(noticeOkTimer);
+      noticeOkTimer = setTimeout(() => els.noticeBtn.classList.remove('is-ready-pop'), 420);
+    } else if (!ok) {
+      noticeWasReady = false;
+    }
     return ok;
   }
   function showNotice() {
@@ -945,7 +962,11 @@
     els.noticeHint.textContent = '';
     els.noticeHint.dataset.tone = '';
     els.noticeInput.setAttribute('aria-invalid', 'false');
+    els.noticeInput.classList.remove('is-ok', 'is-bad');
+    els.noticeBtn.classList.remove('is-ready-pop');
     els.noticeBtn.disabled = true;
+    noticeLastLen = -1;
+    noticeWasReady = false;
     noticeReady();
     els.notice.classList.add('open');
     els.notice.setAttribute('aria-hidden', 'false');
