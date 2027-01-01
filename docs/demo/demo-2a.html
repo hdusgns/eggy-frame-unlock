@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>交互方案 A · 夜航仪表盘 — 蛋仔 165帧补丁</title>
+<link rel="stylesheet" href="demo.css">
+</head>
+<body data-theme="a" data-layout="single">
+<div class="stage" data-stage="single">
+  <div class="device" data-device="single">
+    <div class="app" data-layout="single" data-theme="a" data-screen="single">
+      <main class="scroll" data-role="scroll">
+        <header class="app-head">
+          <h1>蛋仔 165帧补丁</h1>
+          <p class="sub">只改热更脚本，不改 APK、画质和系统设置</p>
+        </header>
+
+        <!-- 主卡：LSPosed 模式（主线） -->
+        <section class="card lsp-card" data-role="lsp-card">
+          <div class="card-head">
+            <h2>LSPosed 模式 · 需 root</h2>
+            <span class="badge" data-role="lsp-badge" data-kind="neutral"><span class="txt">以管理器为准</span></span>
+          </div>
+          <p class="lsp-lead">装了 LSPosed 就走这里：启用模块并只勾选蛋仔后，每次启动 / 热更结束自动打补丁，热更前自动还原原版，不用每次来点。</p>
+
+          <div class="check-head">
+            <span class="check-title">操作自查（自己勾，App 不检测）</span>
+            <span class="check-progress" data-role="check-progress">0 / 3</span>
+          </div>
+          <ul class="checklist" data-role="checklist">
+            <li><button type="button" class="check-item" data-check="1" aria-pressed="false">
+              <span class="check-box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path pathLength="24" d="M20 6 9 17l-5-5"/></svg></span>
+              <span class="check-text">打开 LSPosed 管理器 → 模块 → 启用「蛋仔 165帧补丁」</span>
+            </button></li>
+            <li><button type="button" class="check-item" data-check="2" aria-pressed="false">
+              <span class="check-box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path pathLength="24" d="M20 6 9 17l-5-5"/></svg></span>
+              <span class="check-text">作用域只勾选「蛋仔派对」（com.netease.party）</span>
+            </button></li>
+            <li><button type="button" class="check-item" data-check="3" aria-pressed="false">
+              <span class="check-box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path pathLength="24" d="M20 6 9 17l-5-5"/></svg></span>
+              <span class="check-text">启动蛋仔，进 设置 → 界面 → 帧率 里确认出现「165帧」</span>
+            </button></li>
+          </ul>
+
+          <p class="infoline">模块是否已启用、作用域是否勾选，本 App 读不到 LSPosed 的配置；不会显示“已启用 / 已生效”这类假检测。勾选只是你自己的操作记录，生效与否以游戏里出现「165帧」为准。</p>
+        </section>
+
+        <!-- 折叠卡：Shizuku 免 root 备选（降级为次级） -->
+        <section class="card fold-card" data-role="shizuku-fold" data-open="false">
+          <button type="button" class="fold-head" data-role="shizuku-toggle" aria-expanded="false">
+            <span class="fold-titles">
+              <span class="fold-title">Shizuku 模式 · 免 root 备选</span>
+              <span class="fold-sub">没有 LSPosed 或不想 root 时再用：授权后手动一键修补</span>
+            </span>
+            <span class="badge shizuku-badge" data-role="shizuku-badge" data-kind="accent"><span class="dot" data-role="shizuku-badge-dot"></span><span class="txt" data-role="shizuku-badge-text">已授权</span></span>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="fold-body" data-role="shizuku-body">
+            <div class="fold-inner">
+              <div class="fold-content">
+                <div class="status-wrap">
+                  <p class="status-text" data-role="status-text">已连接并授权，可以修补。</p>
+                  <button type="button" class="link-btn" data-role="perm-toggle" aria-expanded="false">查看权限说明</button>
+                  <p class="perm-text" data-role="perm-text" hidden>Shizuku 授权仅用于以 shell 身份执行：停止蛋仔派对（com.netease.party）、读取 / 备份 / 写入 Documents/script.npk、校验 SHA-256、启动蛋仔派对。不读取其他应用数据。</p>
+                </div>
+
+                <div class="progress-area" data-role="progress-area" data-phase="idle" hidden>
+                  <div class="steps">
+                    <div class="step" data-role="step" data-s="todo"><span class="step-dot"></span><span class="step-label" data-n="1">停止</span></div>
+                    <div class="step" data-role="step" data-s="todo"><span class="step-dot"></span><span class="step-label" data-n="2">读取</span></div>
+                    <div class="step" data-role="step" data-s="todo"><span class="step-dot"></span><span class="step-label" data-n="3">打补丁</span></div>
+                    <div class="step" data-role="step" data-s="todo"><span class="step-dot"></span><span class="step-label" data-n="4">写回</span></div>
+                    <div class="step" data-role="step" data-s="todo"><span class="step-dot"></span><span class="step-label" data-n="5">启动</span></div>
+                  </div>
+                  <div class="progress-row">
+                    <div class="progress-track" data-role="track" role="progressbar" aria-label="修补进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                      <div class="progress-fill" data-role="fill" style="transform:scaleX(0)"></div>
+                    </div>
+                    <span class="progress-num" data-role="num">0%</span>
+                  </div>
+                  <p class="progress-label" data-role="label-text">准备中</p>
+                </div>
+
+                <div class="result" data-role="result" data-kind="success" hidden>
+                  <div class="result-head">
+                    <span class="result-icon" data-role="result-icon" aria-hidden="true">✓</span>
+                    <p class="result-title" data-role="result-title">补丁完成</p>
+                  </div>
+                  <p class="result-body" data-role="result-body">进游戏后：设置 → 界面 → 帧率 → 选择「165帧」。已请求启动蛋仔。</p>
+                  <p class="result-note" data-role="result-note">大版本更新或热更会替换 script.npk，补丁会失效，届时回来再修补一次。</p>
+                </div>
+
+                <button type="button" class="btn-primary btn-inline btn-shizuku" data-role="shizuku-primary" aria-disabled="false"><span class="btn-label" data-role="shizuku-primary-label">立即修补并启动蛋仔</span></button>
+
+                <div class="log-block" data-role="log-card" data-open="false">
+                  <div class="log-head">
+                    <h2>运行日志</h2>
+                    <button type="button" class="link-btn" data-role="log-toggle" aria-expanded="false">展开</button>
+                  </div>
+                  <div class="log-wrap" data-role="log-wrap">
+                    <div class="log" data-role="log" aria-live="polite"></div>
+                    <span class="log-cursor" aria-hidden="true"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <p class="footnote">不改 APK、画质选项、系统刷新率。LSPosed 模式自动打补丁；Shizuku 模式会强制停止并重启蛋仔（对局中请先结束对局）。仅修改 Documents/script.npk，原版整包备份在 .eggy165_orig。</p>
+      </main>
+
+      <div class="bottom-bar">
+        <button type="button" class="btn-primary" data-role="primary"><span class="btn-label" data-role="primary-label">打开 LSPosed 管理器</span></button>
+      </div>
+
+      <div class="toast" data-role="toast" role="status" aria-live="polite"></div>
+
+      <div class="modal" data-role="modal" hidden role="dialog" aria-modal="true" aria-labelledby="m1-title">
+        <div class="modal-backdrop"></div>
+        <div class="modal-panel">
+          <h3 id="m1-title">修补并重启蛋仔？</h3>
+          <p>将强制停止蛋仔派对（对局中会掉线），备份原版脚本、写入 165 帧补丁后重新启动。<br>若已在 LSPosed 启用本模块，建议先关闭，避免两边同时改写脚本。</p>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost modal-cancel">取消</button>
+            <button type="button" class="btn-primary">继续修补</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="stage-note">交互方案 A · <b>LSPosed 主卡 + Shizuku 折叠兜底</b>，底部粘一个主按钮（打开 LSPosed / 打开蛋仔，随自查清单引导）。Shizuku 状态统一收在折叠块里；点「自动演示」可看完整流程。</p>
+
+</div>
+<script src="demo.js"></script>
+</body>
+</html>

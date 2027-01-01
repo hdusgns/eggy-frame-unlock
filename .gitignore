@@ -1,0 +1,6 @@
+build/
+keystore/
+*.idsig
+*.pyc
+__pycache__/
+dist/EggY165Patch-v1.0.apk*

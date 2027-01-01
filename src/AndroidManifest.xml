@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.yg.eggy165"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
+
+    <!-- Shizuku 授权（API v23 权限） -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+    <queries>
+        <package android:name="com.netease.party" />
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="org.lsposed.manager" />
+    </queries>
+
+    <application
+        android:name=".EggyApp"
+        android:label="蛋仔帧率破限"
+        android:description="@string/app_desc"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:hasCode="true"
+        android:largeHeap="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Shizuku Provider（获取 binder / 自动初始化 Sui） -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="com.yg.eggy165.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- libxposed-service：LSPosed daemon 通过该 Provider 把 XposedService binder 递进本 App；
+             authority 必须精确等于 ${applicationId}.XposedService -->
+        <provider
+            android:name="io.github.libxposed.service.XposedProvider"
+            android:authorities="com.yg.eggy165.XposedService"
+            android:directBootAware="true"
+            android:exported="true" />
+    </application>
+</manifest>

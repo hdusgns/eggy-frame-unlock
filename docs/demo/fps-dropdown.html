@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自定义帧率 · 下拉交互 Demo</title>
+<style>
+  :root {
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --bg: #F7FAFF; --card: #FFFFFF; --tonal: #EAF2FD; --border: #D7E3F2;
+    --text: #0F1B2D; --muted: #56697F; --faint: #8A9CB3;
+    --accent: #2E7CD6; --accent-fg: #FFFFFF; --accent-soft: #DCECFB;
+    --ok: #1F7A4D;
+    --shadow-card: 0 1px 2px rgba(15, 27, 45, .05), 0 6px 16px rgba(46, 124, 214, .08);
+    --shadow-menu: 0 2px 4px rgba(15, 27, 45, .06), 0 14px 34px rgba(15, 27, 45, .16), 0 3px 8px rgba(46, 124, 214, .10);
+    --page: #E3EDF9; --page-card: #FFFFFF; --page-border: #C9DCF1;
+    --spring: cubic-bezier(.18, 1.28, .32, 1);
+    --emph: cubic-bezier(.2, .9, .25, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--page); color: var(--text);
+    font-family: system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    line-height: 1.5; -webkit-font-smoothing: antialiased;
+    min-height: 100vh; padding: 24px 16px 40px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .topbar { width: min(390px, 100%); display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .brand-logo { width: 34px; height: 34px; border-radius: 11px; background: var(--tonal); overflow: hidden; flex: none; }
+  .brand-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .topbar h1 { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -.2px; }
+  .topbar p { margin: 1px 0 0; font-size: 11px; color: var(--muted); }
+
+  .device { width: min(390px, 100%); border-radius: 38px; background: #0F1B2D; padding: 10px; box-shadow: 0 22px 55px rgba(15, 27, 45, .22), 0 4px 14px rgba(15, 27, 45, .12); }
+  .app { position: relative; border-radius: 29px; overflow: hidden; background: var(--bg); min-height: 680px; padding-bottom: 26px; }
+  .app-head { display: flex; align-items: center; gap: 11px; padding: 22px 20px 14px; }
+  .app-icon { width: 38px; height: 38px; border-radius: 12px; overflow: hidden; background: var(--tonal); flex: none; }
+  .app-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .app-head h2 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -.3px; }
+
+  .content { padding: 4px 16px 0; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow-card); }
+  .sm-card { padding: 18px; }
+  .sm-head { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 800; }
+  .sm-head svg { width: 18px; height: 18px; color: var(--accent); flex: none; }
+  .sm-status { margin-top: 10px; font-size: 16px; font-weight: 800; color: var(--accent); letter-spacing: -.1px; }
+  .sm-detail { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.55; }
+
+  /* ============ 自定义帧率下拉 ============ */
+  .fps-field { position: relative; margin-top: 15px; }
+  .fps-trigger {
+    position: relative; width: 100%; height: 58px; padding: 0 16px 0 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    border-radius: 16px; background: var(--tonal); border: 1px solid var(--border);
+    text-align: left; overflow: hidden;
+    transition: background-color .24s ease, border-color .24s ease, box-shadow .24s ease, transform .14s ease;
+  }
+  .fps-trigger:active { transform: scale(.985); }
+  .fps-trigger:hover { background: #F1F6FE; }
+  .fps-trigger[aria-expanded="true"] {
+    background: var(--accent-soft); border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(46, 124, 214, .14), 0 6px 16px rgba(46, 124, 214, .12);
+  }
+  .fps-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .fps-label { font-size: 11px; color: var(--muted); letter-spacing: .4px; transition: color .22s ease; }
+  .fps-trigger[aria-expanded="true"] .fps-label { color: var(--accent); }
+  .fps-value { font-size: 20px; font-weight: 800; letter-spacing: -.4px; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--text); }
+  .fps-value small { font-size: 12px; font-weight: 700; color: var(--muted); margin-left: 2px; transition: color .22s ease; }
+  .fps-trigger[aria-expanded="true"] .fps-value small { color: var(--accent); }
+  .fps-value.pulse { animation: valIn .34s var(--spring) both; }
+  @keyframes valIn {
+    0% { opacity: 0; transform: translateY(7px) scale(.96); }
+    100% { opacity: 1; transform: none; }
+  }
+  .fps-chev {
+    width: 34px; height: 34px; border-radius: 999px; flex: none;
+    display: grid; place-items: center; color: var(--muted);
+    background: rgba(255, 255, 255, .68); border: 1px solid rgba(215, 227, 242, .9);
+    transition: transform .34s var(--spring), color .22s ease, background-color .22s ease, border-color .22s ease;
+  }
+  .fps-chev svg { width: 18px; height: 18px; display: block; }
+  .fps-trigger[aria-expanded="true"] .fps-chev { transform: rotate(180deg); color: var(--accent); background: #fff; border-color: #BBD6F5; }
+
+  /* 菜单浮层：M3 Expressive 式弹性缩放 + 淡入 + 选项错峰 */
+  .fps-menu {
+    position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 8px);
+    padding: 7px; border-radius: 20px; background: var(--card);
+    border: 1px solid var(--border); box-shadow: var(--shadow-menu);
+    transform-origin: 50% 0; opacity: 0; visibility: hidden; pointer-events: none;
+    transform: translateY(-10px) scale(.94);
+    transition: opacity .15s ease, transform .15s ease, visibility 0s linear .16s;
+  }
+  .fps-menu.open {
+    opacity: 1; visibility: visible; pointer-events: auto;
+    transform: translateY(0) scale(1);
+    transition: opacity .18s ease, transform .36s var(--spring), visibility 0s;
+  }
+  .fps-opt {
+    position: relative; width: 100%; height: 47px; padding: 0 11px 0 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    border-radius: 13px; font-size: 15px; font-weight: 600; color: var(--text);
+    overflow: hidden; text-align: left;
+    transition: background-color .16s ease, color .16s ease, transform .12s ease;
+  }
+  .fps-menu.open .fps-opt { animation: optIn .30s var(--emph) both; animation-delay: calc(var(--i) * 28ms + 36ms); }
+  @keyframes optIn {
+    0% { opacity: 0; transform: translateY(-6px) scale(.98); }
+    100% { opacity: 1; transform: none; }
+  }
+  .fps-opt + .fps-opt { margin-top: 3px; }
+  .fps-opt:hover { background: var(--tonal); }
+  .fps-opt:active { transform: scale(.975); background: var(--accent-soft); }
+  .fps-opt[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 800; }
+  .fps-opt[aria-selected="true"]:active { transform: scale(.978); }
+  .fps-opt-name { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; }
+  .fps-opt-name small { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+  .fps-opt[aria-selected="true"] .fps-opt-name small { color: var(--accent); }
+  .fps-check {
+    width: 21px; height: 21px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    border: 1.5px solid var(--border); background: #fff; color: #fff;
+    transform: scale(.72); opacity: 0;
+    transition: transform .26s var(--spring), opacity .18s ease, background-color .2s ease, border-color .2s ease;
+  }
+  .fps-check svg { width: 13px; height: 13px; display: block; }
+  .fps-opt[aria-selected="true"] .fps-check { opacity: 1; transform: scale(1); background: var(--accent); border-color: var(--accent); }
+  .fps-opt.just-selected { animation: picked .3s var(--spring) both; }
+  @keyframes picked {
+    0% { transform: scale(.965); }
+    55% { transform: scale(1.012); }
+    100% { transform: none; }
+  }
+
+  /* 水波纹（按下位置） */
+  .ripple { position: absolute; border-radius: 50%; background: rgba(46, 124, 214, .20); transform: scale(0); opacity: .8; pointer-events: none; animation: ripple .55s ease-out forwards; }
+  @keyframes ripple { to { transform: scale(1); opacity: 0; } }
+
+  /* 操作按钮 */
+  .sm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  .btn {
+    position: relative; height: 47px; border-radius: 14px; font-size: 14.5px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; gap: 6px; overflow: hidden;
+    background: var(--accent); color: var(--accent-fg);
+    box-shadow: 0 2px 6px rgba(46, 124, 214, .28), 0 8px 18px rgba(46, 124, 214, .18);
+    transition: transform .12s ease, filter .12s ease, box-shadow .2s ease;
+  }
+  .btn:active { transform: scale(.972); filter: brightness(.94); }
+  .btn-ghost { background: var(--tonal); color: var(--accent); border: 1px solid var(--border); box-shadow: none; }
+  .btn-ghost:active { background: var(--accent-soft); }
+  .btn-label { display: inline-block; }
+  .btn-label.swap { animation: btnLabel .3s var(--spring) both; }
+  @keyframes btnLabel { 0% { opacity: 0; transform: translateY(7px); } 100% { opacity: 1; transform: none; } }
+  .btn-shine { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .45), transparent 62%); transition: opacity .3s ease; }
+  .btn:active .btn-shine { opacity: 1; }
+
+  .hint-card { margin-top: 12px; padding: 12px 14px; display: flex; gap: 9px; align-items: flex-start; border-radius: 16px; background: var(--card); border: 1px solid var(--border); font-size: 12px; color: var(--muted); line-height: 1.55; }
+  .hint-card svg { width: 17px; height: 17px; color: var(--accent); flex: none; margin-top: 1px; }
+
+  .toast {
+    position: absolute; left: 50%; bottom: 22px; z-index: 60; max-width: 84%;
+    padding: 9px 14px; border-radius: 12px; background: #0F1B2D; color: #fff;
+    font-size: 12.5px; font-weight: 600; text-align: center; white-space: nowrap;
+    opacity: 0; transform: translate(-50%, 12px); pointer-events: none;
+    transition: opacity .2s ease, transform .24s var(--spring);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  .below { width: min(390px, 100%); margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .below small { font-size: 11.5px; color: var(--muted); }
+  .replay {
+    flex: none; height: 34px; padding: 0 13px; border-radius: 11px;
+    background: var(--page-card); border: 1px solid var(--page-border); color: var(--text);
+    font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;
+    transition: transform .12s ease, background-color .18s ease;
+  }
+  .replay:active { transform: scale(.96); background: var(--card); }
+  .replay svg { width: 13px; height: 13px; }
+
+  @media (max-width: 420px) {
+    body { padding: 10px 0 24px; }
+    .device { width: 100%; border-radius: 0; padding: 0; box-shadow: none; background: transparent; }
+    .app { border-radius: 0; min-height: 100vh; }
+    .topbar { padding: 0 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="brand-logo" aria-hidden="true"><img src="../../src/res/mipmap-xxxhdpi/ic_launcher.png" alt=""></span>
+  <div>
+    <h1>自定义帧率 · 下拉交互 Demo</h1>
+    <p>浅蓝主题 · Material 3 Expressive 弹性动效</p>
+  </div>
+</div>
+
+<div class="device">
+  <div class="app" id="app">
+    <header class="app-head">
+      <span class="app-icon" aria-hidden="true"><img src="../../src/res/mipmap-xxxhdpi/ic_launcher.png" alt=""></span>
+      <h2>蛋仔帧率破限</h2>
+    </header>
+
+    <div class="content">
+      <div class="card sm-card">
+        <div class="sm-head">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".6" fill="currentColor"/></svg>
+          <span>脚本管理</span>
+        </div>
+        <div class="sm-status">由 LSPosed 模块管理</div>
+        <div class="sm-detail">选择目标帧率后点「载入」，模块会在下一次启动蛋仔时写入补丁。</div>
+
+        <div class="fps-field">
+          <button class="fps-trigger" id="fpsTrigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="fpsMenu">
+            <span class="fps-main">
+              <span class="fps-label">目标帧率</span>
+              <span class="fps-value" id="fpsValue"><span id="fpsNum">165</span><small>帧</small></span>
+            </span>
+            <span class="fps-chev" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </span>
+          </button>
+
+          <div class="fps-menu" id="fpsMenu" role="listbox" aria-label="目标帧率" aria-hidden="true">
+            <button class="fps-opt" type="button" role="option" data-fps="185" style="--i:0" aria-selected="false">
+              <span class="fps-opt-name">185 <small>帧</small></span>
+              <span class="fps-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></span>
+            </button>
+            <button class="fps-opt" type="button" role="option" data-fps="165" style="--i:1" aria-selected="true">
+              <span class="fps-opt-name">165 <small>帧</small></span>
+              <span class="fps-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></span>
+            </button>
+            <button class="fps-opt" type="button" role="option" data-fps="144" style="--i:2" aria-selected="false">
+              <span class="fps-opt-name">144 <small>帧</small></span>
+              <span class="fps-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></span>
+            </button>
+            <button class="fps-opt" type="button" role="option" data-fps="120" style="--i:3" aria-selected="false">
+              <span class="fps-opt-name">120 <small>帧</small></span>
+              <span class="fps-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></span>
+            </button>
+            <button class="fps-opt" type="button" role="option" data-fps="90" style="--i:4" aria-selected="false">
+              <span class="fps-opt-name">90 <small>帧</small></span>
+              <span class="fps-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="sm-actions">
+          <button class="btn" id="loadBtn" type="button">
+            <span class="btn-shine" aria-hidden="true"></span>
+            <span class="btn-label" id="loadLabel">载入 165 帧</span>
+          </button>
+          <button class="btn btn-ghost" id="restoreBtn" type="button">
+            <span class="btn-label">恢复原版</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="hint-card">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".6" fill="currentColor"/></svg>
+        <span>下拉展开时带弹性缩放、选项错峰上浮和选中打勾；选完后第一档在游戏里显示为「N帧」，高 / 节能两档不变。</span>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+</div>
+
+<div class="below">
+  <small>点下拉框直接体验 · 支持键盘 ↑↓ / Enter / Esc</small>
+  <button class="replay" id="replayBtn" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+    重播动画
+  </button>
+</div>
+
+<script>
+(function () {
+  var trigger = document.getElementById('fpsTrigger');
+  var menu = document.getElementById('fpsMenu');
+  var fpsNum = document.getElementById('fpsNum');
+  var fpsValue = document.getElementById('fpsValue');
+  var loadLabel = document.getElementById('loadLabel');
+  var loadBtn = document.getElementById('loadBtn');
+  var restoreBtn = document.getElementById('restoreBtn');
+  var toastEl = document.getElementById('toast');
+  var replayBtn = document.getElementById('replayBtn');
+  var opts = Array.prototype.slice.call(menu.querySelectorAll('.fps-opt'));
+  var open = false;
+  var current = '165';
+  var toastTimer = null;
+
+  function reduceMotion() {
+    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function haptic(ms) {
+    if (navigator.vibrate && !reduceMotion()) { try { navigator.vibrate(ms || 6); } catch (e) {} }
+  }
+
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 1800);
+  }
+
+  function addRipple(el, ev) {
+    if (reduceMotion()) return;
+    var r = el.getBoundingClientRect();
+    var size = Math.max(r.width, r.height) * 1.15;
+    var x = (ev && typeof ev.clientX === 'number' && ev.clientX ? ev.clientX : r.left + r.width / 2) - r.left;
+    var y = (ev && typeof ev.clientY === 'number' && ev.clientY ? ev.clientY : r.top + r.height / 2) - r.top;
+    var s = document.createElement('span');
+    s.className = 'ripple';
+    s.style.width = s.style.height = size + 'px';
+    s.style.left = (x - size / 2) + 'px';
+    s.style.top = (y - size / 2) + 'px';
+    el.appendChild(s);
+    setTimeout(function () { if (s.parentNode) s.parentNode.removeChild(s); }, 560);
+  }
+
+  function setOpen(v) {
+    if (open === v) return;
+    open = v;
+    trigger.setAttribute('aria-expanded', v ? 'true' : 'false');
+    menu.classList.toggle('open', v);
+    menu.setAttribute('aria-hidden', v ? 'false' : 'true');
+  }
+
+  function pulseValue() {
+    fpsValue.classList.remove('pulse');
+    // 强制重排让动画重新触发
+    void fpsValue.offsetWidth;
+    fpsValue.classList.add('pulse');
+  }
+
+  function selectFps(val, optsArg) {
+    if (current === val) { setOpen(false); return; }
+    current = val;
+    opts.forEach(function (o) {
+      var sel = o.getAttribute('data-fps') === val;
+      o.setAttribute('aria-selected', sel ? 'true' : 'false');
+      if (sel) {
+        o.classList.remove('just-selected');
+        void o.offsetWidth;
+        o.classList.add('just-selected');
+      }
+    });
+    fpsNum.textContent = val;
+    pulseValue();
+    loadLabel.classList.remove('swap');
+    void loadLabel.offsetWidth;
+    loadLabel.textContent = '载入 ' + val + ' 帧';
+    loadLabel.classList.add('swap');
+    haptic(8);
+    setOpen(false);
+  }
+
+  trigger.addEventListener('click', function (ev) {
+    addRipple(trigger, ev);
+    haptic(5);
+    setOpen(!open);
+  });
+
+  opts.forEach(function (o) {
+    o.addEventListener('pointerdown', function (ev) { addRipple(o, ev); });
+    o.addEventListener('click', function () { selectFps(o.getAttribute('data-fps')); });
+  });
+
+  loadBtn.addEventListener('click', function () {
+    toast('已发送载入 ' + current + ' 帧指令（演示）');
+    haptic(10);
+  });
+  restoreBtn.addEventListener('click', function () {
+    toast('已发送恢复原版指令（演示）');
+    haptic(10);
+  });
+
+  // 点外部 / Esc 关闭
+  document.addEventListener('pointerdown', function (ev) {
+    if (!open) return;
+    if (trigger.contains(ev.target) || menu.contains(ev.target)) return;
+    setOpen(false);
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') { if (open) { setOpen(false); trigger.focus(); } return; }
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      if (!open) {
+        if (document.activeElement === trigger) { ev.preventDefault(); setOpen(true); }
+        return;
+      }
+      ev.preventDefault();
+      var idx = opts.findIndex(function (o) { return o.getAttribute('data-fps') === current; });
+      var next = ev.key === 'ArrowDown' ? (idx + 1) % opts.length : (idx - 1 + opts.length) % opts.length;
+      var target = opts[next];
+      selectFps(target.getAttribute('data-fps'));
+      setOpen(true); // 键盘快速切换时保持打开预览
+      target.focus();
+    } else if (ev.key === 'Enter' && open && menu.contains(document.activeElement)) {
+      ev.preventDefault();
+      selectFps(document.activeElement.getAttribute('data-fps'));
+      trigger.focus();
+    }
+  });
+
+  // 重播动画：展开 → 停顿 → 选 144 → 再弹开 → 选回 165（不改动用户最终选择）
+  replayBtn.addEventListener('click', function () {
+    if (open) setOpen(false);
+    setTimeout(function () { setOpen(true); }, 30);
+    setTimeout(function () {
+      var o = menu.querySelector('[data-fps="144"]');
+      if (o) { o.classList.remove('just-selected'); void o.offsetWidth; o.classList.add('just-selected'); }
+      fpsNum.textContent = '144';
+      current = '144';
+      opts.forEach(function (x) { x.setAttribute('aria-selected', x.getAttribute('data-fps') === '144' ? 'true' : 'false'); });
+      pulseValue();
+      loadLabel.classList.remove('swap'); void loadLabel.offsetWidth; loadLabel.textContent = '载入 144 帧'; loadLabel.classList.add('swap');
+    }, 900);
+    setTimeout(function () { setOpen(false); }, 1250);
+    setTimeout(function () {
+      var o = menu.querySelector('[data-fps="165"]');
+      if (o) { o.classList.remove('just-selected'); void o.offsetWidth; o.classList.add('just-selected'); }
+      fpsNum.textContent = '165';
+      current = '165';
+      opts.forEach(function (x) { x.setAttribute('aria-selected', x.getAttribute('data-fps') === '165' ? 'true' : 'false'); });
+      pulseValue();
+      loadLabel.classList.remove('swap'); void loadLabel.offsetWidth; loadLabel.textContent = '载入 165 帧'; loadLabel.classList.add('swap');
+    }, 1500);
+  });
+})();
+</script>
+</body>
+</html>
