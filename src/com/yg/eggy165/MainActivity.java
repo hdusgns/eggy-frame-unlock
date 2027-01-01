@@ -127,6 +127,21 @@ public class MainActivity extends Activity {
     private static final String NOTICE_PREF = "eggy165_prefs";
     private static final String NOTICE_KEY = "notice_ack_v1";
     private static final String NOTICE_PHRASE = "我已知风险并阅读声明";
+    private static final String UI_PREF = "eggy165_ui";
+    private static final String KEY_CHANGELOG_VC = "changelog_seen_vc";
+    /** 当前版本内置更新日志：升级后首次打开离线也能看到。 */
+    private static final String CHANGELOG_V1_8 =
+            "• Shizuku 优先：两个权限都可用时默认进入 Shizuku 页，载入/恢复也优先走 Shizuku；Shizuku 不可用时才回退 LSPosed。\n"
+                    + "• 载入完成后不再自动打开蛋仔：回到 App 显示完成进度，并弹出 10 秒「载入完成，是否启动蛋仔？」确认框；点「启动蛋仔」才打开，「暂不启动」或超时都不打开；恢复原版后也不自动打开蛋仔。\n"
+                    + "• 倒计时放在「暂不启动（N）」按钮上：倒计时结束的结果是不启动；「启动蛋仔」为固定文字按钮。\n"
+                    + "• 确认弹窗重做：彩色状态胶囊逐条错峰动画；新增「当前由 Shizuku / LSPosed 进行载入（恢复）」通道说明；提示按通道区分：Shizuku 运行中「操作前会自动终止蛋仔派对。」、LSPosed 未运行「请手动打开蛋仔派对。」\n"
+                    + "• LSPosed 载入完成后自动回到 App：模块在结束蛋仔进程前把 App 拉回前台，从桌面打开蛋仔也能看到完成进度与启动确认框。\n"
+                    + "• 修复已是目标帧率时 Shizuku 载入仍会先结束蛋仔的问题（无改动不再结束蛋仔）。\n"
+                    + "• 适配 Android 17 环境：官方 Shizuku 13.6.0 的授权列表异常，可按 README 使用支持 Android 17 的 Shizuku 分支。";
+    private static final String CHANGELOG_V1_9 =
+            "• 新增更新日志弹窗：默认收起 3 行，点「展开更新日志」后可上下滑动查看完整内容，再点「收起更新日志」收起。\n"
+                    + "• 更新后首次打开自动显示当前版本的更新日志（每个版本只展示一次；全新安装不弹）。\n"
+                    + CHANGELOG_V1_8;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Interpolator EMPH = new PathInterpolator(0.2f, 0.9f, 0.25f, 1f);
@@ -221,6 +236,10 @@ public class MainActivity extends Activity {
     private TextView modalTitle, modalBody, modalCancel, modalOk;
     private LinearLayout modalStatusList;
     private int statusRowsToken = 0;
+    private LinearLayout modalChangelogBox;
+    private ScrollView modalChangelogScroll;
+    private TextView modalChangelogIntro, modalChangelogText, modalChangelogToggle;
+    private boolean modalChangelogExpanded = false;
     private Runnable pendingAction;
     private int modalGen = 0;
 
@@ -384,7 +403,9 @@ public class MainActivity extends Activity {
         animateEntrance();
         refreshScriptState();
         if (!noticeAcked) showNotice();
-        if (noticeAcked) checkUpdate(true);
+        if (noticeAcked) {
+            if (!maybeShowUpdateChangelogOnLaunch()) checkUpdate(true);
+        }
     }
 
     @Override
@@ -1529,6 +1550,42 @@ public class MainActivity extends Activity {
         return 0;
     }
 
+    private String changelogForVersion(long vc) {
+        if (vc == 9L) return CHANGELOG_V1_9;
+        if (vc == 8L) return CHANGELOG_V1_8;
+        return "";
+    }
+
+    /**
+     * 更新后第一次打开：弹出当前版本的内置更新日志（默认收起，可展开滑动）。
+     * 全新安装（lastUpdateTime 与 firstInstallTime 相同）不弹；每个版本只展示一次。
+     * 返回 true 表示已弹出日志，此时不叠加检查更新的弹窗。
+     */
+    private boolean maybeShowUpdateChangelogOnLaunch() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long vc = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            SharedPreferences sp = getSharedPreferences(UI_PREF, MODE_PRIVATE);
+            long seen = sp.getLong(KEY_CHANGELOG_VC, -1L);
+            if (seen == vc) return false;
+            boolean wasUpdate = pi.lastUpdateTime - pi.firstInstallTime > 60_000L;
+            sp.edit().putLong(KEY_CHANGELOG_VC, vc).apply();
+            if (!wasUpdate) return false;
+            String text = changelogForVersion(vc);
+            if (text == null || text.isEmpty()) return false;
+            openChangelogModal("更新日志 v" + localVersionName(), null, text, "知道了", new Runnable() {
+                @Override
+                public void run() {
+                    checkUpdate(true);
+                }
+            });
+            modalCancel.setVisibility(View.GONE);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private void checkUpdate() {
         checkUpdate(false);
     }
@@ -1585,17 +1642,16 @@ public class MainActivity extends Activity {
                         public void run() {
                             updateChecking = false;
                             if (cmp < 0) {
-                                String msg = "当前版本：" + local + "\n最新版本：" + tag;
+                                String intro = "当前版本：" + local + "    最新版本：" + tag;
                                 String b = body == null ? "" : body.trim();
-                                if (b.length() > 0) {
-                                    msg += "\n\n" + (b.length() > 400 ? b.substring(0, 400) + "…" : b);
-                                }
                                 if (fApkUrl == null || fApkUrl.length() == 0) {
-                                    msg += "\n\n该版本没有可下载的 APK 文件。";
-                                    openModal("发现新版本 " + tag, msg, "知道了", null);
+                                    openChangelogModal("发现新版本 " + tag, intro,
+                                            b.isEmpty() ? "该版本没有可下载的 APK 文件。" : b + "\n\n该版本没有可下载的 APK 文件。",
+                                            "知道了", null);
+                                    modalCancel.setVisibility(View.GONE);
                                 } else {
                                     final String u = fApkUrl, n = fApkName;
-                                    openModal("发现新版本 " + tag, msg, "下载并安装", new Runnable() {
+                                    openChangelogModal("发现新版本 " + tag, intro, b, "下载并安装", new Runnable() {
                                         @Override public void run() { startApkDownload(u, n, tag); }
                                     });
                                 }
@@ -3444,7 +3500,7 @@ public class MainActivity extends Activity {
         autoPickDefaultTab();
         setScriptButtonsEnabled(!scriptBusy);
         toast("已确认风险提示");
-        checkUpdate(true);
+        if (!maybeShowUpdateChangelogOnLaunch()) checkUpdate(true);
     }
 
     private void showNotice() {
@@ -3540,6 +3596,36 @@ public class MainActivity extends Activity {
         modalStatusList.setVisibility(View.GONE);
         modalCard.addView(modalStatusList, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 7, 0, 0));
 
+        // 更新日志：默认收起 3 行，点「展开更新日志」后固定高度可滑动，再点收起。
+        modalChangelogBox = new LinearLayout(this);
+        modalChangelogBox.setOrientation(LinearLayout.VERTICAL);
+        modalChangelogBox.setVisibility(View.GONE);
+        modalChangelogIntro = tv("", 12f, false, C_MUTED);
+        modalChangelogIntro.setLineSpacing(dpF(2), 1.12f);
+        modalChangelogIntro.setVisibility(View.GONE);
+        modalChangelogBox.addView(modalChangelogIntro, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 7, 0, 0));
+        modalChangelogScroll = new ScrollView(this);
+        modalChangelogScroll.setVerticalScrollBarEnabled(true);
+        modalChangelogScroll.setScrollbarFadingEnabled(false);
+        modalChangelogText = tv("", 12.5f, false, C_MUTED);
+        modalChangelogText.setLineSpacing(dpF(2), 1.15f);
+        modalChangelogScroll.addView(modalChangelogText, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        modalChangelogBox.addView(modalChangelogScroll, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 7, 0, 0));
+        modalChangelogToggle = tv("展开更新日志", 12.5f, true, C_ACCENT);
+        modalChangelogToggle.setGravity(Gravity.CENTER);
+        modalChangelogToggle.setPadding(dp(8), dp(9), dp(8), dp(9));
+        modalChangelogToggle.setClickable(true);
+        attachPress(modalChangelogToggle, 0.98f, false);
+        modalChangelogToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setChangelogExpanded(!modalChangelogExpanded);
+            }
+        });
+        modalChangelogBox.addView(modalChangelogToggle, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 2, 0, 0));
+        modalCard.addView(modalChangelogBox, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 0));
+
         dlBox = new LinearLayout(this);
         dlBox.setOrientation(LinearLayout.VERTICAL);
         dlBox.setVisibility(View.GONE);
@@ -3612,6 +3698,10 @@ public class MainActivity extends Activity {
             modalStatusList.removeAllViews();
             modalStatusList.setVisibility(View.GONE);
         }
+        if (modalChangelogBox != null) {
+            modalChangelogBox.setVisibility(View.GONE);
+            modalChangelogExpanded = false;
+        }
         modalBody.setVisibility(View.VISIBLE);
         modalBody.setText(body);
         modalCancel.setText("取消");
@@ -3634,6 +3724,10 @@ public class MainActivity extends Activity {
         pendingAction = onOk;
         modalTitle.setText(title);
         modalBody.setVisibility(View.GONE);
+        if (modalChangelogBox != null) {
+            modalChangelogBox.setVisibility(View.GONE);
+            modalChangelogExpanded = false;
+        }
         modalCancel.setText("取消");
         modalCancel.setVisibility(View.VISIBLE);
         modalOk.setText(okText);
@@ -3642,6 +3736,42 @@ public class MainActivity extends Activity {
         if (dlProgress != null) dlProgress.setActive(false);
         populateStatusRows(rows);
         animateModalIn();
+    }
+
+    /** 更新日志弹窗：默认收起 3 行，展开后固定高度可滑动；intro 可空。 */
+    private void openChangelogModal(String title, String intro, String changelog, String okText, Runnable onOk) {
+        openModal(title, "", okText, onOk);
+        modalBody.setVisibility(View.GONE);
+        modalChangelogBox.setVisibility(View.VISIBLE);
+        if (intro != null && intro.length() > 0) {
+            modalChangelogIntro.setText(intro);
+            modalChangelogIntro.setVisibility(View.VISIBLE);
+        } else {
+            modalChangelogIntro.setVisibility(View.GONE);
+        }
+        String text = changelog == null ? "" : changelog.trim();
+        modalChangelogText.setText(text);
+        setChangelogExpanded(false);
+        modalChangelogToggle.setVisibility(text.length() > 40 ? View.VISIBLE : View.GONE);
+    }
+
+    private void setChangelogExpanded(boolean expanded) {
+        modalChangelogExpanded = expanded;
+        if (modalChangelogText == null) return;
+        ViewGroup.LayoutParams lp = modalChangelogScroll.getLayoutParams();
+        if (expanded) {
+            modalChangelogText.setMaxLines(Integer.MAX_VALUE);
+            modalChangelogText.setEllipsize(null);
+            lp.height = dp(220);
+            modalChangelogToggle.setText("收起更新日志");
+        } else {
+            modalChangelogText.setMaxLines(3);
+            modalChangelogText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            modalChangelogToggle.setText("展开更新日志");
+        }
+        modalChangelogScroll.setLayoutParams(lp);
+        modalChangelogScroll.scrollTo(0, 0);
     }
 
     private void populateStatusRows(List<StatusRow> rows) {
