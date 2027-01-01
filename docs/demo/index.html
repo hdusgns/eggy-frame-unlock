@@ -1065,9 +1065,9 @@
     after(silent ? 600 : 900, () => {
       state.updateChecking = false;
       if (state.newVerDemo) {
-        openModal('发现新版本 v1.2', '当前版本：v1.1\n最新版本：v1.2', '下载并安装', () => toast('演示：开始下载更新'));
+        openModal('发现新版本 v1.3', '当前版本：v1.2\n最新版本：v1.3', '浏览器下载', () => toast('演示：已打开浏览器下载页面'));
       } else if (!silent) {
-        toast('当前已是最新版本（v1.1）');
+        toast('当前已是最新版本（v1.2）');
       }
     });
   }

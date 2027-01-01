@@ -1298,7 +1298,7 @@ public class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable t) {
-            return "1.1";
+            return "1.2";
         }
     }
 
@@ -1392,9 +1392,9 @@ public class MainActivity extends Activity {
                                     msg += "\n\n该版本没有可下载的 APK 文件。";
                                     openModal("发现新版本 " + tag, msg, "知道了", null);
                                 } else {
-                                    final String u = fApkUrl, n = fApkName;
-                                    openModal("发现新版本 " + tag, msg, "下载并安装", new Runnable() {
-                                        @Override public void run() { startApkDownload(u, n, tag); }
+                                    final String u = fApkUrl;
+                                    openModal("发现新版本 " + tag, msg, "浏览器下载", new Runnable() {
+                                        @Override public void run() { openInBrowser(u); }
                                     });
                                 }
                             } else if (!silent) {
@@ -1417,6 +1417,17 @@ public class MainActivity extends Activity {
 
     private boolean canInstallPackages() {
         return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+    }
+
+    /** 从应用内检查更新后，APK 下载统一交给浏览器打开 Release 附件链接，不在应用内下载/安装。 */
+    private void openInBrowser(String url) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            toast("打开浏览器失败，请手动访问 GitHub Release 下载：" + url);
+        }
     }
 
     private void startApkDownload(final String url, final String fileName, final String tag) {
