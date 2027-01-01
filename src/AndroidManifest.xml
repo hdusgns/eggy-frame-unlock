@@ -8,6 +8,9 @@
 
     <!-- Shizuku 授权（API v23 权限） -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+    <!-- 应用内检查更新 / 下载 APK -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
         <package android:name="com.netease.party" />
@@ -52,5 +55,12 @@
             android:authorities="com.yg.eggy165.XposedService"
             android:directBootAware="true"
             android:exported="true" />
+
+        <!-- 应用内更新：把下载好的 APK 以 content:// 交给系统安装器（不放宽到目录外） -->
+        <provider
+            android:name=".ApkFileProvider"
+            android:authorities="com.yg.eggy165.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

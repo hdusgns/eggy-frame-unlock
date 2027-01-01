@@ -1,10 +1,16 @@
 package com.yg.eggy165;
 
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -53,9 +59,17 @@ import com.yg.eggy165.backend.ScriptStore;
 import com.yg.eggy165.backend.ScriptManager;
 import com.yg.eggy165.backend.Shell;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.WeakHashMap;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import rikka.shizuku.Shizuku;
 
@@ -73,6 +87,7 @@ public class MainActivity extends Activity {
     private static final String LSPOSED_PKG = "org.lsposed.manager";
     private static final String REPO_URL = "https://github.com/hdusgns/eggy-frame-unlock";
     private static final String RELEASES_URL = REPO_URL + "/releases/latest";
+    private static final String RELEASES_API = "https://api.github.com/repos/hdusgns/eggy-frame-unlock/releases/latest";
 
     // 色板（浅蓝）
     private static final int C_BG = 0xFFF7FAFF;
@@ -178,6 +193,15 @@ public class MainActivity extends Activity {
     private LinearLayout modalCard;
     private TextView modalTitle, modalBody, modalCancel, modalOk;
     private Runnable pendingAction;
+    private int modalGen = 0;
+
+    // 应用内检查更新 / 下载安装
+    private boolean updateChecking = false;
+    private long pendingDownloadId = -1;
+    private String pendingApkName;
+    private File pendingInstallApk;
+    private BroadcastReceiver downloadReceiver;
+    private boolean downloadReceiverRegistered = false;
 
     // 首次启动免责声明
     private FrameLayout noticeOverlay;
@@ -232,6 +256,7 @@ public class MainActivity extends Activity {
         w.getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         buildUi();
+        registerDownloadReceiver();
         loadNoticeAck();
         try {
             Shizuku.addRequestPermissionResultListener(permListener);
@@ -266,6 +291,11 @@ public class MainActivity extends Activity {
         refreshShizuku();
         updateLspUi();
         updateShiUi();
+        if (pendingInstallApk != null && canInstallPackages()) {
+            File waiting = pendingInstallApk;
+            pendingInstallApk = null;
+            launchInstaller(waiting);
+        }
         if (!scriptBusy) refreshScriptState();
         new Thread(new Runnable() {
             @Override
@@ -285,6 +315,7 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         LspBridge.setListener(null);
+        unregisterDownloadReceiver();
         if (fpsPopup != null) {
             try { fpsPopup.dismiss(); } catch (Throwable ignored) {}
         }
@@ -528,7 +559,7 @@ public class MainActivity extends Activity {
         checkUpdate.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openUrl(RELEASES_URL);
+                checkUpdate();
             }
         });
         actions.addView(checkUpdate);
@@ -1258,6 +1289,231 @@ public class MainActivity extends Activity {
             shiRequesting = false;
             updateShiUi();
             toast("授权失败: " + t);
+        }
+    }
+
+    // ---------------------------------------------------------------- 应用内检查更新 / 下载安装
+
+    private String localVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "1.0";
+        }
+    }
+
+    private static int[] parseVer(String v) {
+        if (v == null) return new int[]{0};
+        String s = v.trim();
+        if (s.startsWith("v") || s.startsWith("V")) s = s.substring(1);
+        int dash = s.indexOf('-');
+        if (dash > 0) s = s.substring(0, dash);
+        String[] parts = s.split("\\.");
+        int[] out = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            try { out[i] = Integer.parseInt(parts[i].replaceAll("[^0-9].*$", "")); } catch (Throwable t) { out[i] = 0; }
+        }
+        return out;
+    }
+
+    private static int compareVer(String a, String b) {
+        int[] x = parseVer(a), y = parseVer(b);
+        int n = Math.max(x.length, y.length);
+        for (int i = 0; i < n; i++) {
+            int xi = i < x.length ? x[i] : 0;
+            int yi = i < y.length ? y[i] : 0;
+            if (xi != yi) return xi < yi ? -1 : 1;
+        }
+        return 0;
+    }
+
+    private void checkUpdate() {
+        if (updateChecking) { toast("正在检查更新…"); return; }
+        updateChecking = true;
+        openModal("检查更新", "正在向 GitHub 查询最新版本…", "关闭", null);
+        final String local = localVersionName();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(RELEASES_API).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(15000);
+                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    c.setRequestProperty("User-Agent", "eggy-frame-unlock");
+                    c.setInstanceFollowRedirects(true);
+                    int code = c.getResponseCode();
+                    InputStream is = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    if (is != null) {
+                        byte[] buf = new byte[4096];
+                        int n;
+                        while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+                        is.close();
+                    }
+                    String txt = new String(bo.toByteArray(), "UTF-8");
+                    c.disconnect();
+                    if (code != 200) throw new Exception("GitHub 返回 HTTP " + code);
+                    JSONObject j = new JSONObject(txt);
+                    final String tag = j.optString("tag_name", "");
+                    final String body = j.optString("body", "");
+                    String apkUrl = null, apkName = null;
+                    JSONArray arr = j.optJSONArray("assets");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject a = arr.optJSONObject(i);
+                            if (a == null) continue;
+                            String nm = a.optString("name", "");
+                            if (nm.toLowerCase().endsWith(".apk")) {
+                                apkUrl = a.optString("browser_download_url", "");
+                                apkName = nm;
+                                if (nm.toLowerCase().contains("eggframeunlock")) break;
+                            }
+                        }
+                    }
+                    final String fApkUrl = apkUrl, fApkName = apkName;
+                    final int cmp = compareVer(local, tag);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            updateChecking = false;
+                            if (cmp < 0) {
+                                String msg = "当前版本：" + local + "\n最新版本：" + tag;
+                                String b = body == null ? "" : body.trim();
+                                if (b.length() > 0) {
+                                    msg += "\n\n" + (b.length() > 400 ? b.substring(0, 400) + "…" : b);
+                                }
+                                if (fApkUrl == null || fApkUrl.length() == 0) {
+                                    msg += "\n\n该版本没有可下载的 APK 文件。";
+                                    openModal("发现新版本 " + tag, msg, "知道了", null);
+                                } else {
+                                    final String u = fApkUrl, n = fApkName;
+                                    openModal("发现新版本 " + tag, msg, "下载并安装", new Runnable() {
+                                        @Override public void run() { startApkDownload(u, n, tag); }
+                                    });
+                                }
+                            } else {
+                                openModal("检查更新", "当前已是最新版本（" + local + "）。", "知道了", null);
+                            }
+                        }
+                    });
+                } catch (final Throwable t) {
+                    updateChecking = false;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            openModal("检查更新失败",
+                                    "无法获取更新信息：" + t.getClass().getSimpleName()
+                                            + (t.getMessage() == null ? "" : " " + t.getMessage())
+                                            + "\n请检查网络后重试。",
+                                    "重试", new Runnable() {
+                                        @Override public void run() { checkUpdate(); }
+                                    });
+                        }
+                    });
+                }
+            }
+        }, "eggy165-update-check").start();
+    }
+
+    private boolean canInstallPackages() {
+        return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+    }
+
+    private void startApkDownload(final String url, final String fileName, final String tag) {
+        try {
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = new File(getFilesDir(), "downloads");
+            if (!dir.exists()) dir.mkdirs();
+            String safeName = (fileName == null || fileName.length() == 0) ? "EggFrameUnlock-update.apk" : fileName;
+            File stale = new File(dir, safeName);
+            if (stale.exists()) stale.delete();
+            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            if (dm == null) throw new Exception("系统下载服务不可用");
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            req.setTitle("蛋仔帧率破限 " + tag);
+            req.setDescription("正在下载应用更新");
+            req.setMimeType("application/vnd.android.package-archive");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_DOWNLOADS, safeName);
+            pendingApkName = safeName;
+            pendingDownloadId = dm.enqueue(req);
+            openModal("正在下载更新", "更新包已开始下载，完成后会自动弹出安装。\n下载进度可在系统通知栏查看。", "知道了", null);
+        } catch (Throwable t) {
+            openModal("下载失败", "无法开始下载：" + t, "知道了", null);
+        }
+    }
+
+    private void registerDownloadReceiver() {
+        if (downloadReceiverRegistered) return;
+        downloadReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || !DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) return;
+                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                if (id != pendingDownloadId) return;
+                pendingDownloadId = -1L;
+                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (dir != null && pendingApkName != null) {
+                    final File apk = new File(dir, pendingApkName);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (apk.exists()) promptInstall(apk);
+                            else toast("下载完成但安装包不存在，请重试");
+                        }
+                    });
+                }
+            }
+        };
+        try {
+            IntentFilter f = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadReceiver, f, Context.RECEIVER_EXPORTED);
+            else registerReceiver(downloadReceiver, f);
+            downloadReceiverRegistered = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void unregisterDownloadReceiver() {
+        if (downloadReceiverRegistered && downloadReceiver != null) {
+            try { unregisterReceiver(downloadReceiver); } catch (Throwable ignored) {}
+        }
+        downloadReceiverRegistered = false;
+    }
+
+    private void promptInstall(File apk) {
+        if (!apk.exists()) { toast("安装包不存在"); return; }
+        if (!canInstallPackages()) {
+            pendingInstallApk = apk;
+            toast("请允许本应用安装未知应用，返回后继续");
+            try {
+                Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Throwable t) {
+                toast("无法打开安装权限设置: " + t);
+            }
+            return;
+        }
+        launchInstaller(apk);
+    }
+
+    private void launchInstaller(File apk) {
+        try {
+            Uri uri = new Uri.Builder().scheme("content")
+                    .authority(ApkFileProvider.AUTHORITY)
+                    .appendPath("apk")
+                    .appendPath(apk.getName())
+                    .build();
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            i.setClipData(ClipData.newRawUri(apk.getName(), uri));
+            startActivity(i);
+        } catch (Throwable t) {
+            openModal("安装失败", "无法打开系统安装器：" + t + "\n可在系统通知栏或下载目录手动安装。", "知道了", null);
         }
     }
 
@@ -2153,6 +2409,7 @@ public class MainActivity extends Activity {
     }
 
     private void openModal(String title, String body, String okText, Runnable onOk) {
+        modalGen++;
         pendingAction = onOk;
         modalTitle.setText(title);
         modalBody.setText(body);
@@ -2168,13 +2425,14 @@ public class MainActivity extends Activity {
     private void closeModal() {
         pendingAction = null;
         if (modalOverlay.getVisibility() != View.VISIBLE) return;
+        final int atClose = modalGen;
         modalOverlay.animate().cancel();
         modalCard.animate().cancel();
         modalOverlay.animate().alpha(0f).setDuration(180).setInterpolator(EMPH)
                 .withEndAction(new Runnable() {
                     @Override
                     public void run() {
-                        if (pendingAction == null) modalOverlay.setVisibility(View.GONE);
+                        if (modalGen == atClose) modalOverlay.setVisibility(View.GONE);
                     }
                 }).start();
         modalCard.animate().scaleX(0.96f).scaleY(0.96f).setDuration(180).setInterpolator(EMPH).start();
