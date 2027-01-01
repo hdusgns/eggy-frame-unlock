@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -203,6 +204,13 @@ public class MainActivity extends Activity {
     private File pendingInstallApk;
     private BroadcastReceiver downloadReceiver;
     private boolean downloadReceiverRegistered = false;
+    private LinearLayout dlBox;
+    private DownloadProgressView dlProgress;
+    private TextView dlPercent, dlStats;
+    private boolean dlModalMode = false;
+    private boolean dlQueryInFlight = false;
+    private int dlLastPct = -1;
+    private String dlTag = "";
 
     // 首次启动免责声明
     private FrameLayout noticeOverlay;
@@ -1299,7 +1307,7 @@ public class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable t) {
-            return "1.3";
+            return "1.5";
         }
     }
 
@@ -1393,9 +1401,9 @@ public class MainActivity extends Activity {
                                     msg += "\n\n该版本没有可下载的 APK 文件。";
                                     openModal("发现新版本 " + tag, msg, "知道了", null);
                                 } else {
-                                    final String u = fApkUrl;
-                                    openModal("发现新版本 " + tag, msg, "浏览器下载", new Runnable() {
-                                        @Override public void run() { openInBrowser(u); }
+                                    final String u = fApkUrl, n = fApkName;
+                                    openModal("发现新版本 " + tag, msg, "下载并安装", new Runnable() {
+                                        @Override public void run() { startApkDownload(u, n, tag); }
                                     });
                                 }
                             } else if (!silent) {
@@ -1449,10 +1457,155 @@ public class MainActivity extends Activity {
             req.setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_DOWNLOADS, safeName);
             pendingApkName = safeName;
             pendingDownloadId = dm.enqueue(req);
-            openModal("正在下载更新", "更新包已开始下载，完成后会自动弹出安装。\n下载进度可在系统通知栏查看。", "知道了", null);
+            dlTag = tag == null ? "" : tag;
+            dlLastPct = -1;
+            openDownloadModal(dlTag);
+            pollDownload(pendingDownloadId);
         } catch (Throwable t) {
             openModal("下载失败", "无法开始下载：" + t, "知道了", null);
         }
+    }
+
+    private void openDownloadModal(String tag) {
+        dlModalMode = true;
+        modalOverlay.animate().cancel();
+        modalCard.animate().cancel();
+        modalGen++;
+        modalOpenedAt = android.os.SystemClock.uptimeMillis();
+        pendingAction = null;
+        modalTitle.setText("正在下载更新 " + tag);
+        modalBody.setText("更新包下载完成后会自动打开系统安装器。点空白可隐藏本窗口，下载继续。");
+        modalCancel.setText("隐藏");
+        modalCancel.setVisibility(View.VISIBLE);
+        modalOk.setText("停止下载");
+        modalOk.setVisibility(View.VISIBLE);
+        if (dlBox != null) dlBox.setVisibility(View.VISIBLE);
+        if (dlProgress != null) { dlProgress.reset(); dlProgress.setActive(true); }
+        if (dlPercent != null) dlPercent.setText("0%");
+        if (dlStats != null) dlStats.setText("正在连接…");
+        animateModalIn();
+    }
+
+    private void pollDownload(final long id) {
+        if (id <= 0L || id != pendingDownloadId) return;
+        if (dlQueryInFlight) return;
+        final DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        if (dm == null) return;
+        dlQueryInFlight = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int status = -1, reason = 0;
+                long done = 0L, total = 0L;
+                boolean has = false;
+                Cursor c = null;
+                try {
+                    c = dm.query(new DownloadManager.Query().setFilterById(id));
+                    if (c != null && c.moveToFirst()) {
+                        has = true;
+                        status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                        done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                        total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                        reason = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c != null) try { c.close(); } catch (Throwable ignored) {}
+                }
+                final int fStatus = status, fReason = reason;
+                final long fDone = done, fTotal = total;
+                final boolean fHas = has;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        dlQueryInFlight = false;
+                        if (id != pendingDownloadId) return;
+                        if (!fHas) {
+                            ui.postDelayed(new Runnable() {
+                                @Override public void run() { pollDownload(id); }
+                            }, 200);
+                            return;
+                        }
+                        if (fStatus == DownloadManager.STATUS_SUCCESSFUL) {
+                            onDownloadProgressUi(1f, fTotal > 0 ? fTotal : fDone, fTotal);
+                            handleDownloadComplete(id);
+                        } else if (fStatus == DownloadManager.STATUS_FAILED) {
+                            handleDownloadFailed(id, "下载失败（错误码 " + fReason + "），请检查网络后重试");
+                        } else {
+                            float frac = fTotal > 0 ? (float) fDone / (float) fTotal : 0f;
+                            onDownloadProgressUi(frac, fDone, fTotal);
+                            ui.postDelayed(new Runnable() {
+                                @Override public void run() { pollDownload(id); }
+                            }, 200);
+                        }
+                    }
+                });
+            }
+        }, "eggy165-dl-poll").start();
+    }
+
+    private void onDownloadProgressUi(float frac, long done, long total) {
+        if (dlProgress != null) {
+            dlProgress.setTarget(frac);
+            dlProgress.setActive(frac < 1f && pendingDownloadId > 0L);
+        }
+        int pct = Math.round(frac * 100f);
+        if (pct != dlLastPct) {
+            dlLastPct = pct;
+            if (dlPercent != null) dlPercent.setText(pct + "%");
+        }
+        if (dlStats != null) {
+            dlStats.setText(formatBytes(done) + " / " + (total > 0L ? formatBytes(total) : "未知大小"));
+        }
+    }
+
+    private static String formatBytes(long b) {
+        if (b < 0L) b = 0L;
+        if (b < 1024L) return b + " B";
+        if (b < 1024L * 1024L) return String.format(java.util.Locale.US, "%.0f KB", b / 1024f);
+        return String.format(java.util.Locale.US, "%.2f MB", b / (1024f * 1024f));
+    }
+
+    private void handleDownloadComplete(long id) {
+        if (id != pendingDownloadId) return;
+        pendingDownloadId = -1L;
+        final String name = pendingApkName;
+        if (dlProgress != null) { dlProgress.setTarget(1f); dlProgress.setActive(false); }
+        if (dlPercent != null) dlPercent.setText("100%");
+        File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (dir == null) dir = new File(getFilesDir(), "downloads");
+        final File apk = new File(dir, name == null ? "" : name);
+        boolean wasDl = dlModalMode;
+        dlModalMode = false;
+        if (wasDl && modalOverlay != null && modalOverlay.getVisibility() == View.VISIBLE) closeModal();
+        if (apk.exists()) promptInstall(apk);
+        else {
+            toast("下载完成但安装包不存在，请重试");
+            openModal("下载失败", "安装包不存在，请重试。", "知道了", null);
+        }
+    }
+
+    private void handleDownloadFailed(long id, String msg) {
+        if (id != pendingDownloadId) return;
+        pendingDownloadId = -1L;
+        dlModalMode = false;
+        if (dlProgress != null) dlProgress.setActive(false);
+        openModal("下载失败", msg, "知道了", null);
+    }
+
+    private void cancelApkDownload() {
+        long id = pendingDownloadId;
+        pendingDownloadId = -1L;
+        if (id > 0L) {
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                if (dm != null) dm.remove(id);
+            } catch (Throwable ignored) {}
+        }
+        if (dlProgress != null) dlProgress.setActive(false);
+        dlModalMode = false;
+        closeModal();
+        toast("已停止下载");
     }
 
     private void registerDownloadReceiver() {
@@ -1463,18 +1616,7 @@ public class MainActivity extends Activity {
                 if (intent == null || !DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) return;
                 long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
                 if (id != pendingDownloadId) return;
-                pendingDownloadId = -1L;
-                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                if (dir != null && pendingApkName != null) {
-                    final File apk = new File(dir, pendingApkName);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (apk.exists()) promptInstall(apk);
-                            else toast("下载完成但安装包不存在，请重试");
-                        }
-                    });
-                }
+                pollDownload(id);
             }
         };
         try {
@@ -2386,6 +2528,21 @@ public class MainActivity extends Activity {
         modalBody.setLineSpacing(dpF(2), 1.15f);
         modalCard.addView(modalBody, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 7, 0, 0));
 
+        dlBox = new LinearLayout(this);
+        dlBox.setOrientation(LinearLayout.VERTICAL);
+        dlBox.setVisibility(View.GONE);
+        dlProgress = new DownloadProgressView(this);
+        dlBox.addView(dlProgress, lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(10), 0, 14, 0, 0));
+        LinearLayout dlRow = new LinearLayout(this);
+        dlRow.setOrientation(LinearLayout.HORIZONTAL);
+        dlPercent = tv("0%", 22f, true, C_TEXT);
+        dlStats = tv("", 11.5f, false, C_MUTED);
+        dlStats.setGravity(Gravity.RIGHT);
+        dlRow.addView(dlPercent, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        dlRow.addView(dlStats, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlBox.addView(dlRow, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
+        modalCard.addView(dlBox);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setLayoutParams(lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 0, 16, 0, 0));
@@ -2401,6 +2558,7 @@ public class MainActivity extends Activity {
                 closeModal();
             }
         });
+        // 下载弹窗里「停止下载」复用 modalOk，由 dlModalMode 区分。
         modalOk = tv("继续", 14f, true, C_ACCENT_FG);
         modalOk.setGravity(Gravity.CENTER);
         modalOk.setBackground(bg(C_ACCENT, 12, 0));
@@ -2410,6 +2568,10 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (android.os.SystemClock.uptimeMillis() - modalOpenedAt < 350L) return;
+                if (dlModalMode) {
+                    cancelApkDownload();
+                    return;
+                }
                 final Runnable cb = pendingAction;
                 closeModal();
                 if (cb != null) cb.run();
@@ -2425,6 +2587,7 @@ public class MainActivity extends Activity {
     }
 
     private void openModal(String title, String body, String okText, Runnable onOk) {
+        dlModalMode = false;
         modalOverlay.animate().cancel();
         modalCard.animate().cancel();
         modalGen++;
@@ -2432,18 +2595,33 @@ public class MainActivity extends Activity {
         pendingAction = onOk;
         modalTitle.setText(title);
         modalBody.setText(body);
+        modalCancel.setText("取消");
+        modalCancel.setVisibility(View.VISIBLE);
         modalOk.setText(okText);
+        modalOk.setVisibility(View.VISIBLE);
+        if (dlBox != null) dlBox.setVisibility(View.GONE);
+        if (dlProgress != null) dlProgress.setActive(false);
+        animateModalIn();
+    }
+
+    /** 所有弹窗共用：背景淡入 + 卡片弹性放大回弹并上浮就位。 */
+    private void animateModalIn() {
         modalOverlay.setVisibility(View.VISIBLE);
         modalOverlay.setAlpha(0f);
-        modalCard.setScaleX(0.96f);
-        modalCard.setScaleY(0.96f);
+        modalCard.setAlpha(0f);
+        modalCard.setScaleX(0.86f);
+        modalCard.setScaleY(0.86f);
+        modalCard.setTranslationY(dpF(26));
         modalOverlay.animate().alpha(1f).setDuration(200).setInterpolator(EMPH).start();
-        modalCard.animate().scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(SPRING).start();
+        modalCard.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                .setDuration(280).setInterpolator(SPRING).start();
     }
 
     private void closeModal() {
         pendingAction = null;
         if (modalOverlay.getVisibility() != View.VISIBLE) return;
+        if (dlModalMode && dlProgress != null) dlProgress.setActive(false);
+        dlModalMode = false;
         final int atClose = modalGen;
         modalOverlay.animate().cancel();
         modalCard.animate().cancel();
@@ -2454,7 +2632,8 @@ public class MainActivity extends Activity {
                         if (modalGen == atClose) modalOverlay.setVisibility(View.GONE);
                     }
                 }).start();
-        modalCard.animate().scaleX(0.96f).scaleY(0.96f).setDuration(180).setInterpolator(EMPH).start();
+        modalCard.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).translationY(dpF(12))
+                .setDuration(180).setInterpolator(EMPH).start();
     }
 
     // ================================================================ Toast
