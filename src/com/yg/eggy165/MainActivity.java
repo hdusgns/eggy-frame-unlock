@@ -1299,7 +1299,7 @@ public class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable t) {
-            return "1.2";
+            return "1.3";
         }
     }
 
@@ -2359,7 +2359,14 @@ public class MainActivity extends Activity {
         modalOverlay.setVisibility(View.GONE);
         modalOverlay.setAlpha(0f);
         modalOverlay.setClickable(true);
-        // 不在点遮罩时关闭：避免弹窗刚出现时误触/残余触摸把更新提示闪掉；只能点按钮或返回键关闭。
+        // 点空白遮罩可取消；但打开后的 350ms 内忽略点击，避免弹窗刚出现就被误触/残余触摸闪掉。
+        modalOverlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (android.os.SystemClock.uptimeMillis() - modalOpenedAt < 350L) return;
+                closeModal();
+            }
+        });
         root.addView(modalOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
