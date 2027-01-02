@@ -25,6 +25,8 @@
   - 账本与原版备份 **一致** / **对不上** / **待校验** / **待建立**
   - **当前由 Shizuku / LSPosed 进行载入（恢复）**
   - Shizuku 且蛋仔运行中会提示「操作前会自动终止蛋仔派对。」；LSPosed 且蛋仔未运行会提示「请手动打开蛋仔派对。」
+- 悬浮底栏与「关于」页：底部悬浮底栏可在 首页 / 关于 间切换；当前页胶囊可左右拖拽切换页面，页面切换带滑动淡入淡出动画；关于页展示版本信息、GitHub 仓库、检查更新、微信赞赏码与支持状态
+- 自愿赞助提醒：首次启动不提醒，第 3 次成功载入帧率后弹出（恢复原版、失败、重复载入同一帧率不计数）；更新后首次启动确认更新日志后也会弹一次（已赞助不弹）；点「暂时不了，继续免费使用」后 7 天再次提醒，之后仍是 7 天循环；在关于页点「我已赞助」后不再提醒。赞助完全自愿，不影响任何功能
 
 ## 使用方法
 
@@ -42,6 +44,7 @@
    - 补丁完成后会自动回到 App，进度条走满并弹 10 秒「是否启动蛋仔」确认框；点「启动蛋仔」才打开
    - 游戏热更覆盖脚本后，在 App 再次点「载入 N 帧」即可（原版备份自动保留两份）
 5. **恢复原版**：点「恢复原版」，先把原版备份写回 `script.npk` 并清理补丁缓存；恢复完成后不会自动打开蛋仔。如弹窗提示无法恢复（备份丢失/损坏），请按界面提示修复游戏客户端（重新下载资源）
+6. **关于页与赞助**：点底部悬浮底栏「关于」可查看版本、GitHub 仓库、检查更新和微信赞赏码；完成赞赏后点「我已赞助」，之后不再弹出赞助提醒。赞助完全自愿，不影响任何功能
 
 ## 文件与备份
 
@@ -80,7 +83,7 @@ scripts/build.ps1     Windows 构建脚本（JDK21 + build-tools 30.0.3）
 tools/                GuardTest（PatchGuard 状态机回归测试）、PipelineTest
 docs/demo/            浏览器交互原型（index.html）
 docs/UI设计讨论.md    界面设计与迭代记录
-dist/EggFrameUnlock-v1.11.apk  构建产物（Release 附件）
+dist/EggFrameUnlock-v1.12.apk  构建产物
 ```
 
 ## 构建
@@ -89,13 +92,9 @@ dist/EggFrameUnlock-v1.11.apk  构建产物（Release 附件）
 
 ```powershell
 pwsh scripts\build.ps1
-# 输出：dist\EggFrameUnlock-v1.11.apk
+# 输出：dist\EggFrameUnlock-v1.12.apk
 ```
 
 签名使用本机 debug keystore（不入库）。LSPosed 现代模块元数据会写入 APK 的 `META-INF/xposed/{module.prop,java_init.list,scope.list}`。
 
-## 致谢
 
-- [FIyingcar/eggy120](https://github.com/FIyingcar/eggy120)：NeoX 字节码补丁基础思路
-- [ExMC-Github/EggyPartyNeoXResearch](https://github.com/ExMC-Github/New-EggyPartyNeoXResearch)：NeoX Python 字节码 / opcode 研究
-- [libxposed](https://github.com/libxposed) 与 [Shizuku](https://github.com/RikkaApps/Shizuku-API)

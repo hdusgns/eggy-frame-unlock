@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -15,6 +16,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -30,6 +33,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -66,10 +70,13 @@ import com.yg.eggy165.backend.PatchGuard;
 import com.yg.eggy165.backend.ScriptStore;
 import com.yg.eggy165.backend.ScriptManager;
 import com.yg.eggy165.backend.Shell;
+import com.yg.eggy165.backend.SponsorReminder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -91,6 +98,7 @@ import rikka.shizuku.Shizuku;
 public class MainActivity extends Activity {
 
     private static final int REQ_SHIZUKU = 1001;
+    private static final int REQ_SAVE_QR = 1002;
     private static final String GAME_PKG = "com.netease.party";
     private static final String LSPOSED_PKG = "org.lsposed.manager";
     private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
@@ -146,6 +154,23 @@ public class MainActivity extends Activity {
     private static final String CHANGELOG_V1_10 =
             "• 权限页明确区分未安装与未启用/未运行：未安装 LSPosed 显示「未安装 LSPosed」；未安装 Shizuku 显示「未安装 Shizuku」，已安装但 Shizuku 服务没运行显示「Shizuku 未运行」，已运行但未授权显示「未授权」。\n"
                     + CHANGELOG_V1_9;
+    private static final String CHANGELOG_V1_12 =
+            "v1.12\n"
+                    + "【新增】\n"
+                    + "• 新增悬浮底栏与「关于」页：可查看版本信息、GitHub 仓库、检查更新、微信赞赏码与支持状态；长按赞赏码可保存到相册，再用微信扫一扫→相册选择；底栏当前页胶囊可左右拖拽切换页面，页面切换带滑动淡入淡出动画。\n"
+                    + "• 新增自愿赞助提醒：第 3 次成功载入帧率后弹出；更新后确认更新日志会再弹一次；暂不支持后 7 天再次提醒，标记已赞助后不再提醒。\n"
+                    + "【修复】\n"
+                    + "• 修复第 3 次成功载入帧率后赞助提醒被「载入完成，是否启动蛋仔？」弹窗覆盖的问题；现在会等该弹窗关闭后再弹出提醒。\n"
+                    + "• 修复悬浮底栏遮挡首次启动免责声明弹窗与其它弹窗底部的问题。\n"
+                    + "• 修复首页与关于切换时空白闪一下、底栏高亮与当前页面不一致的问题。\n\n"
+                    + "v1.11\n"
+                    + "【优化】\n"
+                    + "• 更新日志弹窗改为分类展示（新增 / 修复 / 优化），只展示最近三个版本的更新内容。\n\n"
+                    + "v1.10\n"
+                    + "【新增】\n"
+                    + "• 权限页明确区分未安装与未启用/未运行：未安装 LSPosed 显示「未安装 LSPosed」；已安装但模块没生效显示「模块未启用」；已生效但没加作用域显示「未授权作用域」。\n"
+                    + "• 未安装 Shizuku 显示「未安装 Shizuku」；已安装但服务没运行显示「Shizuku 未运行」；服务在跑但没授权显示「未授权」。\n"
+                    + "• 点「授权 Shizuku」时按情况提示「未安装 Shizuku，请先安装并启动 Shizuku（或使用 Sui）」或「请先启动 Shizuku（或 Sui）」。";
     /** 更新日志弹窗：只展示最近三个版本，按 新增/修复/优化 分类。 */
     private static final String CHANGELOG_V1_11 =
             "v1.11\n"
@@ -186,6 +211,8 @@ public class MainActivity extends Activity {
     private boolean awaitingLoadResult = false;
     private boolean loadCompletionPending = false;
     private boolean loadCompletionAnimating = false;
+    /** 载入完成流程（进度动画 → 「是否启动蛋仔」确认框）进行中：期间不弹赞助提醒，等弹窗关闭后再弹。 */
+    private boolean loadCompletionFlowActive = false;
     private long lastHandledResultAt = 0L;
     private String loadResultMsg = "";
     private int loadResultFps = 0;
@@ -213,6 +240,23 @@ public class MainActivity extends Activity {
     private FrameLayout permGrid;
     private LinearLayout panelLsp, panelShi;
     private LinearLayout scriptCard;
+    // 首页 / 关于 页面与悬浮底栏
+    private ScrollView rootScroll;
+    private LinearLayout pageHome, pageAbout;
+    private FrameLayout pageHost;
+    /** 当前显示的页面（单一事实来源，不依赖 View 可见性，避免动画/快速切换时底栏状态错乱）。 */
+    private boolean showingAbout = false;
+    private FrameLayout bottomNav;
+    private LinearLayout navHome, navAbout;
+    private View navIndicator;
+    private int navTabW = 0, navGap = 0;
+    private int navDragTarget = 0;
+    private boolean navDragging = false;
+    private float navDownX = 0f, navDownY = 0f, navStartTrans = 0f;
+    private int pageAnimToken = 0;
+    private TextView navHomeLabel, navAboutLabel;
+    private IconView navHomeIcon, navAboutIcon;
+    private TextView aboutSponsorHint, aboutSponsorBtn, aboutSponsorDone;
 
     // LSP
     private FrameLayout lspIconBox;
@@ -260,6 +304,13 @@ public class MainActivity extends Activity {
     private boolean modalChangelogExpanded = false;
     private Runnable pendingAction;
     private int modalGen = 0;
+    private LinearLayout modalActions, modalReminderBox;
+    private final Runnable maybeShowSponsorRunnable = new Runnable() {
+        @Override
+        public void run() {
+            maybeShowSponsorReminder();
+        }
+    };
 
     // 应用内检查更新 / 下载安装
     private boolean updateChecking = false;
@@ -369,6 +420,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        SponsorReminder.ensureMigrated(this, System.currentTimeMillis());
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         Window w = getWindow();
         w.setStatusBarColor(C_BG2);
@@ -452,6 +504,7 @@ public class MainActivity extends Activity {
                 }
             }
         }, "eggy165-lsp-refresh").start();
+        ui.postDelayed(maybeShowSponsorRunnable, 400L);
     }
 
     @Override
@@ -486,6 +539,10 @@ public class MainActivity extends Activity {
         }
         if (modalOverlay != null && modalOverlay.getVisibility() == View.VISIBLE) {
             closeModal();
+            return;
+        }
+        if (showingAbout) {
+            setPage(false);
             return;
         }
         if (dropdownOpen) {
@@ -680,29 +737,436 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(C_BG);
         setContentView(root);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(false);
-        attachScrollHaptics(scroll);
-        root.addView(scroll, new FrameLayout.LayoutParams(
+        rootScroll = new ScrollView(this);
+        rootScroll.setFillViewport(true);
+        rootScroll.setVerticalScrollBarEnabled(false);
+        attachScrollHaptics(rootScroll);
+        root.addView(rootScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(22), dp(18), dp(22), dp(28));
-        scroll.addView(content, new FrameLayout.LayoutParams(
+        content.setPadding(dp(22), dp(18), dp(22), dp(96));
+        rootScroll.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        content.addView(buildHeader());
-        content.addView(buildTabbar());
+        pageHome = new LinearLayout(this);
+        pageHome.setOrientation(LinearLayout.VERTICAL);
+        pageHome.addView(buildHeader());
+        pageHome.addView(buildTabbar());
         permGrid = buildPermGrid();
-        content.addView(permGrid, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 14, 0, 0));
+        pageHome.addView(permGrid, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 14, 0, 0));
         scriptCard = buildScriptCard();
-        content.addView(scriptCard, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
+        pageHome.addView(scriptCard, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
 
+        pageAbout = buildAboutPage();
+        pageAbout.setVisibility(View.GONE);
+
+        // 两页叠放在同一个 FrameLayout 里切换（不能直接放进纵向 LinearLayout，否则交叉动画时两页同时可见会把新页挤到下方，出现空白闪一下）。
+        pageHost = new FrameLayout(this);
+        pageHost.addView(pageHome, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        pageHost.addView(pageAbout, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(pageHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        buildBottomNav();
         buildModal();
         buildToast();
         buildNotice();
+    }
+
+    // ================================================================ 关于页 / 悬浮底栏
+
+    private LinearLayout buildNavTab(String label, final String iconName, final TextView[] labelOut, final IconView[] iconOut) {
+        LinearLayout tab = new LinearLayout(this);
+        tab.setOrientation(LinearLayout.HORIZONTAL);
+        tab.setGravity(Gravity.CENTER);
+        tab.setContentDescription(label);
+        IconView icon = new IconView(this);
+        icon.setIcon(iconName, C_MUTED);
+        tab.addView(icon, new LinearLayout.LayoutParams(dp(19), dp(19)));
+        TextView tvLabel = tv(label, 13f, true, C_MUTED);
+        tab.addView(tvLabel, lpm(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6, 0, 0, 0));
+        labelOut[0] = tvLabel;
+        iconOut[0] = icon;
+        return tab;
+    }
+
+    private void buildBottomNav() {
+        bottomNav = new FrameLayout(this);
+        bottomNav.setBackground(bg(C_CARD, 999, C_BORDER));
+        bottomNav.setElevation(dpF(10));
+
+        // 当前页胶囊：放在两个标签下面，随拖动跟手左右移动。
+        navIndicator = new View(this);
+        navIndicator.setBackground(bg(C_ACCENT, 999, 0));
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(100), dp(44));
+        ilp.leftMargin = dp(5);
+        ilp.topMargin = dp(5);
+        bottomNav.addView(navIndicator, ilp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(5), dp(5), dp(5), dp(5));
+        final TextView[] hl = new TextView[1], al = new TextView[1];
+        final IconView[] hi = new IconView[1], ai = new IconView[1];
+        navHome = buildNavTab("首页", "home", hl, hi);
+        navAbout = buildNavTab("关于", "info", al, ai);
+        navHomeLabel = hl[0]; navHomeIcon = hi[0];
+        navAboutLabel = al[0]; navAboutIcon = ai[0];
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        lp1.rightMargin = dp(2);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        lp2.leftMargin = dp(2);
+        row.addView(navHome, lp1);
+        row.addView(navAbout, lp2);
+        bottomNav.addView(row, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        bottomNav.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                if (r - l != or - ol || b - t != ob - ot) layoutNavIndicator();
+            }
+        });
+        bottomNav.setOnTouchListener(new View.OnTouchListener() {
+            private final int slop = android.view.ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        navDownX = e.getX();
+                        navDownY = e.getY();
+                        navStartTrans = navIndicator.getTranslationX();
+                        navDragging = false;
+                        navDragTarget = showingAbout ? 1 : 0;
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        if (navTabW <= 0) return true;
+                        float dx = e.getX() - navDownX;
+                        float dy = e.getY() - navDownY;
+                        if (!navDragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                            navDragging = true;
+                        }
+                        if (navDragging) {
+                            float max = navTabW + navGap;
+                            float nx = Math.max(0f, Math.min(max, navStartTrans + dx));
+                            navIndicator.setTranslationX(nx);
+                            int target = (nx + navTabW / 2f) >= bottomNav.getWidth() / 2f ? 1 : 0;
+                            if (target != navDragTarget) {
+                                navDragTarget = target;
+                                applyNavColors(target == 1);
+                                buzz(3);
+                            }
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        boolean cur = showingAbout;
+                        int target;
+                        if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                            target = cur ? 1 : 0;
+                        } else if (navDragging) {
+                            target = navDragTarget;
+                        } else {
+                            target = e.getX() >= bottomNav.getWidth() / 2f ? 1 : 0;
+                        }
+                        navDragging = false;
+                        if (target != (cur ? 1 : 0)) {
+                            setPage(target == 1);
+                        } else {
+                            applyNavSelection(true);
+                        }
+                        return true;
+                    }
+                    default:
+                        return true;
+                }
+            }
+        });
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(230), dp(54),
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        flp.bottomMargin = dp(16);
+        root.addView(bottomNav, flp);
+        bottomNav.post(new Runnable() {
+            @Override
+            public void run() {
+                layoutNavIndicator();
+            }
+        });
+        applyNavColors(false);
+    }
+
+    private void layoutNavIndicator() {
+        if (bottomNav == null || navIndicator == null || navTabW > 0) return;
+        int w = bottomNav.getWidth();
+        int h = bottomNav.getHeight();
+        if (w <= 0 || h <= 0) return;
+        int pad = dp(5);
+        int gap = dp(4);
+        int tabW = (w - pad * 2 - gap) / 2;
+        navTabW = tabW;
+        navGap = gap;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) navIndicator.getLayoutParams();
+        lp.width = tabW;
+        lp.height = h - pad * 2;
+        lp.leftMargin = pad;
+        lp.topMargin = pad;
+        navIndicator.setLayoutParams(lp);
+        boolean about = showingAbout;
+        navIndicator.animate().cancel();
+        navIndicator.setTranslationX(about ? (tabW + gap) : 0f);
+    }
+
+    private void applyNavColors(boolean about) {
+        if (navHomeLabel == null || navAboutLabel == null) return;
+        navHomeLabel.setTextColor(about ? C_MUTED : C_ACCENT_FG);
+        navAboutLabel.setTextColor(about ? C_ACCENT_FG : C_MUTED);
+        navHomeIcon.setIcon("home", about ? C_MUTED : C_ACCENT_FG);
+        navAboutIcon.setIcon("info", about ? C_ACCENT_FG : C_MUTED);
+    }
+
+    private void applyNavSelection() {
+        applyNavSelection(true);
+    }
+
+    private void applyNavSelection(boolean animateIndicator) {
+        if (pageAbout == null) return;
+        boolean about = showingAbout;
+        applyNavColors(about);
+        if (navIndicator != null && navTabW > 0) {
+            float target = about ? (navTabW + navGap) : 0f;
+            navIndicator.animate().cancel();
+            if (animateIndicator) {
+                navIndicator.animate().translationX(target).setDuration(240).setInterpolator(SPRING).start();
+            } else {
+                navIndicator.setTranslationX(target);
+            }
+        }
+    }
+
+    /** 切换 首页 / 关于：旧页立即隐藏、新页滑入淡入（两页叠在 pageHost 里，不产生空白/布局跳动）；底栏状态由 showingAbout 唯一决定。 */
+    private void setPage(final boolean about) {
+        if (pageAbout == null) return;
+        if (showingAbout == about) {
+            applyNavSelection(true);
+            return;
+        }
+        showingAbout = about;
+        final int token = ++pageAnimToken;
+        pageHome.animate().cancel();
+        pageAbout.animate().cancel();
+        final View in = about ? pageAbout : pageHome;
+        final View out = about ? pageHome : pageAbout;
+        out.setVisibility(View.GONE);
+        out.setAlpha(1f);
+        out.setTranslationX(0f);
+        final float dir = about ? 1f : -1f;
+        in.setVisibility(View.VISIBLE);
+        in.setAlpha(0f);
+        in.setTranslationX(dir * dpF(26));
+        in.animate().alpha(1f).translationX(0f).setDuration(260).setInterpolator(EMPH)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token != pageAnimToken) return;
+                        in.setAlpha(1f);
+                        in.setTranslationX(0f);
+                    }
+                }).start();
+        if (dropdownOpen) closeFpsMenu(true);
+        applyNavSelection(true);
+        rootScroll.scrollTo(0, 0);
+        if (about) refreshAboutSponsorUi();
+    }
+
+    private TextView aboutLinkButton(String text, final Runnable onClick) {
+        TextView b = tv(text, 13.5f, true, C_ACCENT);
+        b.setGravity(Gravity.CENTER);
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setBackground(bg(C_TONAL, 13, C_BORDER));
+        attachPress(b, 0.98f, false);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { onClick.run(); }
+        });
+        return b;
+    }
+
+    private LinearLayout buildAboutPage() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView headIcon = new ImageView(this);
+        int resId = getResources().getIdentifier("ic_launcher", "mipmap", getPackageName());
+        if (resId != 0) headIcon.setImageResource(resId);
+        headIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        headIcon.setBackground(bg(C_TONAL, 11, 0));
+        headIcon.setClipToOutline(true);
+        head.addView(headIcon, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        LinearLayout headCol = new LinearLayout(this);
+        headCol.setOrientation(LinearLayout.VERTICAL);
+        headCol.addView(tv("关于", 11f, true, C_MUTED));
+        headCol.addView(tv("蛋仔帧率破限", 17f, true, C_TEXT), lpm(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 2, 0, 0));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        hlp.leftMargin = dp(11);
+        head.addView(headCol, hlp);
+        page.addView(head);
+
+        // 应用信息 + 链接卡片
+        LinearLayout info = card(16, 20, 0.6f);
+        page.addView(info, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 14, 0, 0));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView appIcon = new ImageView(this);
+        if (resId != 0) appIcon.setImageResource(resId);
+        appIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        appIcon.setBackground(bg(C_TONAL, 14, 0));
+        appIcon.setClipToOutline(true);
+        row.addView(appIcon, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(tv("蛋仔帧率破限", 16f, true, C_TEXT));
+        col.addView(tv("版本 v" + localVersionName() + " · Eggy Frame Unlock", 12f, false, C_MUTED),
+                lpm(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 3, 0, 0));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(12);
+        row.addView(col, clp);
+        info.addView(row);
+        info.addView(aboutLinkButton("GitHub 仓库", new Runnable() {
+            @Override public void run() { openUrl(REPO_URL); }
+        }), lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 0, 14, 0, 0));
+        info.addView(aboutLinkButton("检查更新", new Runnable() {
+            @Override public void run() { checkUpdate(); }
+        }), lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 0, 8, 0, 0));
+
+        // 支持作者卡片
+        LinearLayout support = card(16, 20, 0.6f);
+        page.addView(support, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
+        TextView sTitle = tv("支持作者", 15f, true, C_TEXT);
+        sTitle.setGravity(Gravity.CENTER);
+        support.addView(sTitle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView sSub = tv("如果它帮到了你，欢迎请作者喝杯饮料。", 12f, false, C_MUTED);
+        sSub.setGravity(Gravity.CENTER);
+        support.addView(sSub, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 5, 0, 0));
+        FrameLayout qrWrap = new FrameLayout(this);
+        ImageView qr = new ImageView(this);
+        int qrRes = getResources().getIdentifier("sponsor_qr", "drawable", getPackageName());
+        if (qrRes != 0) qr.setImageResource(qrRes);
+        qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        qr.setBackground(bg(0xFFFFFFFF, 14, C_BORDER));
+        qr.setPadding(dp(5), dp(5), dp(5), dp(5));
+        qr.setClipToOutline(true);
+        qr.setContentDescription("微信赞赏码，长按保存到相册");
+        qr.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                saveSponsorQrToGallery();
+                return true;
+            }
+        });
+        qrWrap.addView(qr, new FrameLayout.LayoutParams(dp(190), dp(190), Gravity.CENTER));
+        support.addView(qrWrap, lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(190), 0, 14, 0, 10));
+        TextView qrTip = tv("长按保存", 11f, false, C_MUTED);
+        qrTip.setGravity(Gravity.CENTER);
+        support.addView(qrTip, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 8));
+        aboutSponsorHint = tv("完成赞赏后，点下方按钮记录支持。", 11.5f, false, C_MUTED);
+        aboutSponsorHint.setGravity(Gravity.CENTER);
+        support.addView(aboutSponsorHint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        aboutSponsorBtn = mkButton("我已赞助", true);
+        aboutSponsorBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        aboutSponsorBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                SponsorReminder.markSponsored(MainActivity.this);
+                refreshAboutSponsorUi();
+                toast("已记录支持，感谢支持 💗");
+            }
+        });
+        support.addView(aboutSponsorBtn, lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 0, 10, 0, 0));
+        aboutSponsorDone = tv("已支持开发者 💗", 14f, true, C_OK);
+        aboutSponsorDone.setGravity(Gravity.CENTER);
+        aboutSponsorDone.setVisibility(View.GONE);
+        support.addView(aboutSponsorDone, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 2));
+        refreshAboutSponsorUi();
+        return page;
+    }
+
+    private void refreshAboutSponsorUi() {
+        if (aboutSponsorHint == null) return;
+        boolean ok = SponsorReminder.isSponsored(this);
+        aboutSponsorHint.setVisibility(ok ? View.GONE : View.VISIBLE);
+        aboutSponsorBtn.setVisibility(ok ? View.GONE : View.VISIBLE);
+        aboutSponsorDone.setVisibility(ok ? View.VISIBLE : View.GONE);
+    }
+
+    /** 把赞赏码 PNG 存到系统相册（Pictures/EggyFrameUnlock），之后可在微信「扫一扫 → 相册」里选择。 */
+    private void saveSponsorQrToGallery() {
+        try {
+            int resId = getResources().getIdentifier("sponsor_qr", "drawable", getPackageName());
+            if (resId == 0) { toast("未找到赞赏码图片"); return; }
+            Bitmap bmp = BitmapFactory.decodeResource(getResources(), resId);
+            if (bmp == null) { toast("读取赞赏码失败"); return; }
+            String name = "eggy_sponsor_qr_" + System.currentTimeMillis() + ".png";
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/EggyFrameUnlock");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new Exception("无法创建相册文件");
+                OutputStream os = getContentResolver().openOutputStream(uri);
+                if (os == null) throw new Exception("无法写入相册文件");
+                try {
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
+                } finally {
+                    os.close();
+                }
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                getContentResolver().update(uri, values, null, null);
+                toast("已保存到相册 Pictures/EggyFrameUnlock，可在微信扫一扫→相册中选择");
+            } else {
+                if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_SAVE_QR);
+                    return;
+                }
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "EggyFrameUnlock");
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建相册目录");
+                File out = new File(dir, name);
+                FileOutputStream fos = new FileOutputStream(out);
+                try {
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                } finally {
+                    fos.close();
+                }
+                sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(out)));
+                toast("已保存到相册 Pictures/EggyFrameUnlock，可在微信扫一扫→相册中选择");
+            }
+        } catch (Throwable t) {
+            toast("保存失败：" + (t.getMessage() == null ? t.toString() : t.getMessage()));
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_SAVE_QR) {
+            if (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                saveSponsorQrToGallery();
+            } else {
+                toast("未授予存储权限，无法保存赞赏码");
+            }
+        }
     }
 
     private LinearLayout buildHeader() {
@@ -1582,6 +2046,7 @@ public class MainActivity extends Activity {
     }
 
     private String changelogForVersion(long vc) {
+        if (vc == 12L) return CHANGELOG_V1_12;
         if (vc == 11L) return CHANGELOG_V1_11;
         if (vc == 10L) return CHANGELOG_V1_10;
         if (vc == 9L) return CHANGELOG_V1_9;
@@ -1609,6 +2074,7 @@ public class MainActivity extends Activity {
             openChangelogModal("更新日志 v" + localVersionName(), null, text, "知道了", new Runnable() {
                 @Override
                 public void run() {
+                    SponsorReminder.triggerAfterUpdate(MainActivity.this);
                     checkUpdate(true);
                 }
             });
@@ -1749,6 +2215,7 @@ public class MainActivity extends Activity {
     }
 
     private void openDownloadModal(String tag) {
+        resetModalForStandard();
         dlModalMode = true;
         modalOverlay.animate().cancel();
         modalCard.animate().cancel();
@@ -2754,6 +3221,7 @@ public class MainActivity extends Activity {
                                 loadResultMsg = summary == null ? "" : summary;
                                 loadResultFps = selectedFps;
                                 loadCompletionPending = true;
+                                onSponsorSuccessfulUse();
                                 if (activityResumed) showLoadCompletionProgress();
                                 return;
                             }
@@ -2973,6 +3441,8 @@ public class MainActivity extends Activity {
 
     private void buildNotice() {
         noticeOverlay = new FrameLayout(this);
+        // 高于悬浮底栏（10dp），否则 elevation 会让底栏画在免责声明遮罩之上。
+        noticeOverlay.setElevation(dpF(30));
         noticeOverlay.setBackgroundColor(0xB3142238);
         noticeOverlay.setVisibility(View.GONE);
         noticeOverlay.setClickable(true);
@@ -3345,6 +3815,9 @@ public class MainActivity extends Activity {
                 loadResultMsg = msg == null ? "" : msg;
                 loadResultFps = fps > 0 ? fps : selectedFps;
                 loadCompletionPending = true;
+                boolean noopLsp = msg != null && (msg.contains("无需重复载入")
+                        || msg.contains("未改动") || msg.contains("已是同一帧率"));
+                if (!noopLsp) onSponsorSuccessfulUse();
                 if (activityResumed) showLoadCompletionProgress();
             } else {
                 ui.removeCallbacks(progressCreep);
@@ -3374,6 +3847,7 @@ public class MainActivity extends Activity {
     private void showLoadCompletionProgress() {
         if (!activityResumed || loadCompletionAnimating) return;
         loadCompletionAnimating = true;
+        loadCompletionFlowActive = true;
         loadCompletionPending = false;
         ui.removeCallbacks(progressCreep);
         stopShimmer();
@@ -3603,6 +4077,7 @@ public class MainActivity extends Activity {
 
     private void buildModal() {
         modalOverlay = new FrameLayout(this);
+        modalOverlay.setElevation(dpF(20));
         modalOverlay.setBackgroundColor(0x80101826);
         modalOverlay.setVisibility(View.GONE);
         modalOverlay.setAlpha(0f);
@@ -3683,9 +4158,106 @@ public class MainActivity extends Activity {
         dlBox.addView(dlRow, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
         modalCard.addView(dlBox);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setLayoutParams(lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 0, 16, 0, 0));
+        // 自愿赞助提醒（独立内容区；打开时隐藏默认标题/正文/按钮）
+        modalReminderBox = new LinearLayout(this);
+        modalReminderBox.setOrientation(LinearLayout.VERTICAL);
+        modalReminderBox.setVisibility(View.GONE);
+
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setBackground(bg(C_CARD, 20, C_BORDER));
+        hero.setElevation(dpF(0.6f));
+        hero.setPadding(dp(12), dp(14), dp(12), dp(13));
+        FrameLayout heartBox = new FrameLayout(this);
+        IconView heart = new IconView(this);
+        heart.setIcon("heart", 0xFFD4A017);
+        heartBox.addView(heart, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        hero.addView(heartBox, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        TextView rTitle = tv("让这个项目继续走下去", 19f, true, C_TEXT);
+        rTitle.setGravity(Gravity.CENTER);
+        hero.addView(rTitle, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 7, 0, 0));
+        TextView rSub = tv("Eggy Frame Unlock 是一个独立开发项目。", 12f, false, C_MUTED);
+        rSub.setGravity(Gravity.CENTER);
+        hero.addView(rSub, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 5, 0, 0));
+        modalReminderBox.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout infoCard = new LinearLayout(this);
+        infoCard.setOrientation(LinearLayout.VERTICAL);
+        infoCard.setBackground(bg(C_TONAL, 16, C_BORDER));
+        infoCard.setPadding(dp(13), dp(12), dp(13), dp(12));
+        LinearLayout infoHead = new LinearLayout(this);
+        infoHead.setOrientation(LinearLayout.HORIZONTAL);
+        infoHead.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout clockBox = new FrameLayout(this);
+        clockBox.setBackground(bg(C_CARD, 9, 0));
+        clockBox.setElevation(dpF(0.6f));
+        IconView clock = new IconView(this);
+        clock.setIcon("clock", C_ACCENT);
+        clockBox.addView(clock, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        infoHead.addView(clockBox, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView infoLead = tv("每一次更新，都需要投入时间。", 13.5f, true, C_TEXT);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ilp.leftMargin = dp(9);
+        infoHead.addView(infoLead, ilp);
+        infoCard.addView(infoHead);
+        TextView infoLine1 = tv("兼容性测试、问题修复、设备适配，都需要持续维护。", 12f, false, C_MUTED);
+        infoLine1.setLineSpacing(dpF(1.5f), 1.15f);
+        infoCard.addView(infoLine1, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
+        TextView infoLine2 = tv("如果它曾经帮到你，希望你能给开发者一点支持。", 12f, false, C_TEXT);
+        infoLine2.setLineSpacing(dpF(1.5f), 1.15f);
+        infoCard.addView(infoLine2, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 6, 0, 0));
+        modalReminderBox.addView(infoCard, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
+
+        LinearLayout amountCard = new LinearLayout(this);
+        amountCard.setOrientation(LinearLayout.VERTICAL);
+        amountCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        amountCard.setBackground(bg(C_WARN_SOFT, 16, C_BORDER));
+        amountCard.setPadding(dp(12), dp(14), dp(12), dp(12));
+        TextView price = tv("¥10", 28f, true, C_TEXT);
+        price.setGravity(Gravity.CENTER);
+        amountCard.addView(price, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView priceNote = tv("一次性自愿支持，不是购买软件功能。", 11.5f, false, C_MUTED);
+        priceNote.setGravity(Gravity.CENTER);
+        amountCard.addView(priceNote, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 4, 0, 0));
+        modalReminderBox.addView(amountCard, lpm(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
+
+        TextView supportBtn = tv("💗 支持独立开发者", 14f, true, C_ACCENT_FG);
+        supportBtn.setGravity(Gravity.CENTER);
+        supportBtn.setClickable(true);
+        supportBtn.setFocusable(true);
+        supportBtn.setBackground(bg(C_ACCENT, 12, 0));
+        supportBtn.setElevation(dpF(2));
+        attachPress(supportBtn, 0.975f, true);
+        supportBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (android.os.SystemClock.uptimeMillis() - modalOpenedAt < 350L) return;
+                closeModal();
+                setPage(true);
+            }
+        });
+        modalReminderBox.addView(supportBtn, lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(48), 0, 12, 0, 0));
+
+        TextView laterBtn = tv("暂时不了，继续免费使用", 12.5f, false, C_MUTED);
+        laterBtn.setGravity(Gravity.CENTER);
+        laterBtn.setClickable(true);
+        laterBtn.setFocusable(true);
+        laterBtn.setPadding(dp(8), dp(11), dp(8), dp(6));
+        attachPress(laterBtn, 0.97f, false);
+        laterBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (android.os.SystemClock.uptimeMillis() - modalOpenedAt < 350L) return;
+                closeModal();
+            }
+        });
+        modalReminderBox.addView(laterBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        modalCard.addView(modalReminderBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        modalActions = new LinearLayout(this);
+        modalActions.setOrientation(LinearLayout.HORIZONTAL);
+        modalActions.setLayoutParams(lpm(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 0, 16, 0, 0));
         modalCancel = tv("取消", 14f, true, C_TEXT);
         modalCancel.setGravity(Gravity.CENTER);
         modalCancel.setBackground(bg(C_CARD, 12, C_BORDER));
@@ -3721,13 +4293,21 @@ public class MainActivity extends Activity {
         c1.rightMargin = dp(4);
         LinearLayout.LayoutParams c2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         c2.leftMargin = dp(4);
-        actions.addView(modalCancel, c1);
-        actions.addView(modalOk, c2);
-        modalCard.addView(actions);
+        modalActions.addView(modalCancel, c1);
+        modalActions.addView(modalOk, c2);
+        modalCard.addView(modalActions);
+    }
+
+    private void resetModalForStandard() {
+        if (modalReminderBox != null) modalReminderBox.setVisibility(View.GONE);
+        if (modalActions != null) modalActions.setVisibility(View.VISIBLE);
+        modalTitle.setVisibility(View.VISIBLE);
+        modalCard.setBackground(bg(C_CARD, 22, C_BORDER));
     }
 
     private void openModal(String title, String body, String okText, Runnable onOk) {
         stopRestartCountdown();
+        resetModalForStandard();
         statusRowsToken++;
         dlModalMode = false;
         modalOverlay.animate().cancel();
@@ -3758,6 +4338,7 @@ public class MainActivity extends Activity {
     /** 带彩色状态胶囊的弹窗：内容逐条错峰弹入。 */
     private void openStatusModal(String title, List<StatusRow> rows, String okText, Runnable onOk) {
         stopRestartCountdown();
+        resetModalForStandard();
         dlModalMode = false;
         modalOverlay.animate().cancel();
         modalCard.animate().cancel();
@@ -3778,6 +4359,53 @@ public class MainActivity extends Activity {
         if (dlProgress != null) dlProgress.setActive(false);
         populateStatusRows(rows);
         animateModalIn();
+    }
+
+    /** 弹出自愿赞助提醒：所有退出方式都算暂不支持，7 天冷却已在 consumeReminder 里写定。 */
+    private void openSponsorReminderModal() {
+        if (scriptBusy) return;
+        stopRestartCountdown();
+        dlModalMode = false;
+        modalOverlay.animate().cancel();
+        modalCard.animate().cancel();
+        modalGen++;
+        modalOpenedAt = android.os.SystemClock.uptimeMillis();
+        pendingAction = null;
+        modalTitle.setVisibility(View.GONE);
+        modalBody.setVisibility(View.GONE);
+        if (modalStatusList != null) {
+            modalStatusList.removeAllViews();
+            modalStatusList.setVisibility(View.GONE);
+        }
+        if (modalChangelogBox != null) {
+            modalChangelogBox.setVisibility(View.GONE);
+            modalChangelogExpanded = false;
+        }
+        if (dlBox != null) dlBox.setVisibility(View.GONE);
+        if (dlProgress != null) dlProgress.setActive(false);
+        modalActions.setVisibility(View.GONE);
+        modalReminderBox.setVisibility(View.VISIBLE);
+        modalCard.setBackground(bg(C_BG, 22, C_BORDER));
+        animateModalIn();
+    }
+
+    /** 成功载入一次后调用：记账；达到条件时置 pending，等当前载入流程的弹窗结束后再尝试弹出。 */
+    private void onSponsorSuccessfulUse() {
+        SponsorReminder.noteSuccessfulUse(this, System.currentTimeMillis());
+        ui.removeCallbacks(maybeShowSponsorRunnable);
+        ui.postDelayed(maybeShowSponsorRunnable, 900L);
+    }
+
+    /** 有 pending 且此刻无其它弹窗/声明/任务时，消费 pending（设 7 天冷却）并弹出提醒。 */
+    private void maybeShowSponsorReminder() {
+        if (modalOverlay == null || noticeOverlay == null) return;
+        if (!activityResumed) return;
+        if (modalOverlay.getVisibility() == View.VISIBLE) return;
+        if (noticeOverlay.getVisibility() == View.VISIBLE) return;
+        if (scriptBusy || loadCompletionAnimating || loadCompletionPending || loadCompletionFlowActive || awaitingLoadResult) return;
+        if (dropdownOpen) closeFpsMenu(true);
+        if (!SponsorReminder.consumeReminder(this, System.currentTimeMillis())) return;
+        openSponsorReminderModal();
     }
 
     /** 更新日志弹窗：默认收起 3 行，展开后固定高度可滑动；intro 可空。 */
@@ -3952,6 +4580,9 @@ public class MainActivity extends Activity {
     private void closeModal() {
         stopRestartCountdown();
         pendingAction = null;
+        loadCompletionFlowActive = false;
+        ui.removeCallbacks(maybeShowSponsorRunnable);
+        ui.postDelayed(maybeShowSponsorRunnable, 260L);
         if (modalOverlay.getVisibility() != View.VISIBLE) return;
         if (dlModalMode && dlProgress != null) dlProgress.setActive(false);
         dlModalMode = false;
@@ -3984,7 +4615,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin = dp(22);
+        lp.bottomMargin = dp(86);
         root.addView(toastView, lp);
     }
 

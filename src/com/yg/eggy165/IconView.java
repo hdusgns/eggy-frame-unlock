@@ -122,6 +122,39 @@ public class IconView extends View {
             path.cubicTo(8, 2.8f, 16, 2.8f, 16, 7.5f);
             path.lineTo(16, 10.5f);
             c.drawPath(path, paint);
+        } else if ("home".equals(name)) {
+            path.reset();
+            path.moveTo(3, 10.5f);
+            path.lineTo(12, 3);
+            path.lineTo(21, 10.5f);
+            c.drawPath(path, paint);
+            path.reset();
+            path.moveTo(5, 9.5f);
+            path.lineTo(5, 21);
+            path.lineTo(19, 21);
+            path.lineTo(19, 9.5f);
+            c.drawPath(path, paint);
+            path.reset();
+            path.moveTo(9, 21);
+            path.lineTo(9, 15);
+            path.lineTo(15, 15);
+            path.lineTo(15, 21);
+            c.drawPath(path, paint);
+        } else if ("heart".equals(name)) {
+            path.reset();
+            path.moveTo(12, 20.5f);
+            path.cubicTo(9.5f, 18.2f, 3f, 13.8f, 3f, 8.8f);
+            path.cubicTo(3f, 6.2f, 5f, 4.4f, 7.4f, 4.4f);
+            path.cubicTo(9.3f, 4.4f, 10.9f, 5.4f, 12f, 7.2f);
+            path.cubicTo(13.1f, 5.4f, 14.7f, 4.4f, 16.6f, 4.4f);
+            path.cubicTo(19f, 4.4f, 21f, 6.2f, 21f, 8.8f);
+            path.cubicTo(21f, 13.8f, 14.5f, 18.2f, 12f, 20.5f);
+            path.close();
+            c.drawPath(path, paint);
+        } else if ("clock".equals(name)) {
+            circle(c, 12, 12, 9.5f);
+            line(c, 12, 7, 12, 12);
+            line(c, 12, 12, 15.6f, 14);
         } else {
             circle(c, 12, 12, 9.5f);
             line(c, 12, 11, 12, 16.2f);
