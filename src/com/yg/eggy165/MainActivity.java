@@ -146,6 +146,20 @@ public class MainActivity extends Activity {
     private static final String CHANGELOG_V1_10 =
             "• 权限页明确区分未安装与未启用/未运行：未安装 LSPosed 显示「未安装 LSPosed」；未安装 Shizuku 显示「未安装 Shizuku」，已安装但 Shizuku 服务没运行显示「Shizuku 未运行」，已运行但未授权显示「未授权」。\n"
                     + CHANGELOG_V1_9;
+    /** 更新日志弹窗：只展示最近三个版本，按 新增/修复/优化 分类。 */
+    private static final String CHANGELOG_V1_11 =
+            "v1.11\n"
+                    + "【优化】\n"
+                    + "• 更新日志弹窗改为分类展示（新增 / 修复 / 优化），只展示最近三个版本的更新内容。\n\n"
+                    + "v1.10\n"
+                    + "【新增】\n"
+                    + "• 权限页明确区分未安装与未启用/未运行：未安装 LSPosed 显示「未安装 LSPosed」；已安装但模块没生效显示「模块未启用」；已生效但没加作用域显示「未授权作用域」。\n"
+                    + "• 未安装 Shizuku 显示「未安装 Shizuku」；已安装但服务没运行显示「Shizuku 未运行」；服务在跑但没授权显示「未授权」。\n"
+                    + "• 点「授权 Shizuku」时按情况提示「未安装 Shizuku，请先安装并启动 Shizuku（或使用 Sui）」或「请先启动 Shizuku（或 Sui）」。\n\n"
+                    + "v1.9\n"
+                    + "【新增】\n"
+                    + "• 新增更新日志弹窗：默认收起 3 行，点「展开更新日志」后固定高度可上下滑动查看完整内容，再点「收起更新日志」收起。\n"
+                    + "• 更新后首次打开自动显示当前版本的更新日志（每个版本只展示一次，全新安装不弹）。";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Interpolator EMPH = new PathInterpolator(0.2f, 0.9f, 0.25f, 1f);
@@ -1568,6 +1582,7 @@ public class MainActivity extends Activity {
     }
 
     private String changelogForVersion(long vc) {
+        if (vc == 11L) return CHANGELOG_V1_11;
         if (vc == 10L) return CHANGELOG_V1_10;
         if (vc == 9L) return CHANGELOG_V1_9;
         if (vc == 8L) return CHANGELOG_V1_8;

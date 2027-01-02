@@ -28,7 +28,7 @@
 
 ## 使用方法
 
-1. 下载安装 `EggFrameUnlock-v1.10.apk`（Android 8.0+，游戏需已安装并至少启动过一次，让 `Documents/script.npk` 存在）
+1. 下载安装 `EggFrameUnlock-v1.11.apk`（Android 8.0+，游戏需已安装并至少启动过一次，让 `Documents/script.npk` 存在）
 2. **首次打开**：阅读免责声明与风险提示，在输入框完整输入确认语 `我已知风险并阅读声明`，按钮才会启用
 3. **Shizuku 模式（优先）**：
    - 先启动 Shizuku 并授权本应用。Android 17 上官方 Shizuku 13.6.0 读不出授权应用列表，请使用支持 Android 17 的版本（如 thedjchi/Shizuku `v13.7.0-thedjchi` 或 thejaustin/ShizukuPlus）
@@ -80,7 +80,7 @@ scripts/build.ps1     Windows 构建脚本（JDK21 + build-tools 30.0.3）
 tools/                GuardTest（PatchGuard 状态机回归测试）、PipelineTest
 docs/demo/            浏览器交互原型（index.html）
 docs/UI设计讨论.md    界面设计与迭代记录
-dist/EggFrameUnlock-v1.10.apk  构建产物（Release 附件）
+dist/EggFrameUnlock-v1.11.apk  构建产物（Release 附件）
 ```
 
 ## 构建
@@ -89,7 +89,7 @@ dist/EggFrameUnlock-v1.10.apk  构建产物（Release 附件）
 
 ```powershell
 pwsh scripts\build.ps1
-# 输出：dist\EggFrameUnlock-v1.10.apk
+# 输出：dist\EggFrameUnlock-v1.11.apk
 ```
 
 签名使用本机 debug keystore（不入库）。LSPosed 现代模块元数据会写入 APK 的 `META-INF/xposed/{module.prop,java_init.list,scope.list}`。
