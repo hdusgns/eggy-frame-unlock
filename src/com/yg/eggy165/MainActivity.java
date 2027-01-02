@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
     private static final int REQ_SHIZUKU = 1001;
     private static final String GAME_PKG = "com.netease.party";
     private static final String LSPOSED_PKG = "org.lsposed.manager";
+    private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
     private static final String REPO_URL = "https://github.com/hdusgns/eggy-frame-unlock";
     private static final String RELEASES_URL = REPO_URL + "/releases/latest";
     private static final String RELEASES_API = "https://api.github.com/repos/hdusgns/eggy-frame-unlock/releases/latest";
@@ -142,6 +143,9 @@ public class MainActivity extends Activity {
             "• 新增更新日志弹窗：默认收起 3 行，点「展开更新日志」后可上下滑动查看完整内容，再点「收起更新日志」收起。\n"
                     + "• 更新后首次打开自动显示当前版本的更新日志（每个版本只展示一次；全新安装不弹）。\n"
                     + CHANGELOG_V1_8;
+    private static final String CHANGELOG_V1_10 =
+            "• 权限页明确区分未安装与未启用/未运行：未安装 LSPosed 显示「未安装 LSPosed」；未安装 Shizuku 显示「未安装 Shizuku」，已安装但 Shizuku 服务没运行显示「Shizuku 未运行」，已运行但未授权显示「未授权」。\n"
+                    + CHANGELOG_V1_9;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Interpolator EMPH = new PathInterpolator(0.2f, 0.9f, 0.25f, 1f);
@@ -1397,8 +1401,11 @@ public class MainActivity extends Activity {
         } else if (st.serviceBound) {
             text = "未授权作用域";
             btnText = "请求作用域";
-        } else {
+        } else if (isPackageInstalled(LSPOSED_PKG)) {
             text = "模块未启用";
+            btnText = "启用模块";
+        } else {
+            text = "未安装 LSPosed";
             btnText = "启用模块";
         }
         swapText(lspText, text);
@@ -1466,7 +1473,15 @@ public class MainActivity extends Activity {
             tone = TONE_OK;
             icon = "check";
         } else {
-            text = "未授权";
+            boolean binder = false;
+            try { binder = Shizuku.pingBinder(); } catch (Throwable ignored) {}
+            if (!binder && !isPackageInstalled(SHIZUKU_PKG)) {
+                text = "未安装 Shizuku";
+            } else if (!binder) {
+                text = "Shizuku 未运行";
+            } else {
+                text = "未授权";
+            }
             btnText = "授权 Shizuku";
             tone = TONE_WARN;
             icon = "lock";
@@ -1493,7 +1508,9 @@ public class MainActivity extends Activity {
     private void requestShizuku() {
         try {
             if (!Shizuku.pingBinder()) {
-                toast("请先启动 Shizuku（或 Sui）");
+                toast(isPackageInstalled(SHIZUKU_PKG)
+                        ? "请先启动 Shizuku（或 Sui）"
+                        : "未安装 Shizuku，请先安装并启动 Shizuku（或使用 Sui）");
                 return;
             }
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
@@ -1551,6 +1568,7 @@ public class MainActivity extends Activity {
     }
 
     private String changelogForVersion(long vc) {
+        if (vc == 10L) return CHANGELOG_V1_10;
         if (vc == 9L) return CHANGELOG_V1_9;
         if (vc == 8L) return CHANGELOG_V1_8;
         return "";
@@ -1942,6 +1960,15 @@ public class MainActivity extends Activity {
             startActivity(i);
         } catch (Throwable t) {
             toast(label + " 打开失败: " + t);
+        }
+    }
+
+    private boolean isPackageInstalled(String pkg) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 

@@ -18,6 +18,7 @@
 - 未知脚本拒改：账本与备份对不上、第三方补丁、文件损坏时不会硬改，给出修复提示
 - 首次启动须阅读风险提示并输入确认语；卡片式浅蓝界面、帧率下拉弹性动画、Tab 左右交叉切换、进度条流光
 - 更新日志弹窗：检测到新版本或更新后首次打开时显示更新日志；默认收起 3 行，点「展开更新日志」后可上下滑动查看完整内容，再点「收起更新日志」收起；更新后首次打开每个版本只展示一次（全新安装不弹）
+- 权限页状态提示区分：未安装 LSPosed / 未安装 Shizuku / Shizuku 未运行 / 未授权
 - 确认弹窗为彩色状态胶囊（逐条错峰弹入），一眼可辨：
   - 蛋仔派对 **正在运行** / **未运行**
   - 本次 **会修改** / **不会修改或新建** 备份文件
@@ -27,7 +28,7 @@
 
 ## 使用方法
 
-1. 下载安装 `EggFrameUnlock-v1.9.apk`（Android 8.0+，游戏需已安装并至少启动过一次，让 `Documents/script.npk` 存在）
+1. 下载安装 `EggFrameUnlock-v1.10.apk`（Android 8.0+，游戏需已安装并至少启动过一次，让 `Documents/script.npk` 存在）
 2. **首次打开**：阅读免责声明与风险提示，在输入框完整输入确认语 `我已知风险并阅读声明`，按钮才会启用
 3. **Shizuku 模式（优先）**：
    - 先启动 Shizuku 并授权本应用。Android 17 上官方 Shizuku 13.6.0 读不出授权应用列表，请使用支持 Android 17 的版本（如 thedjchi/Shizuku `v13.7.0-thedjchi` 或 thejaustin/ShizukuPlus）
@@ -79,7 +80,7 @@ scripts/build.ps1     Windows 构建脚本（JDK21 + build-tools 30.0.3）
 tools/                GuardTest（PatchGuard 状态机回归测试）、PipelineTest
 docs/demo/            浏览器交互原型（index.html）
 docs/UI设计讨论.md    界面设计与迭代记录
-dist/EggFrameUnlock-v1.9.apk  构建产物（Release 附件）
+dist/EggFrameUnlock-v1.10.apk  构建产物（Release 附件）
 ```
 
 ## 构建
@@ -88,30 +89,10 @@ dist/EggFrameUnlock-v1.9.apk  构建产物（Release 附件）
 
 ```powershell
 pwsh scripts\build.ps1
-# 输出：dist\EggFrameUnlock-v1.9.apk
+# 输出：dist\EggFrameUnlock-v1.10.apk
 ```
 
 签名使用本机 debug keystore（不入库）。LSPosed 现代模块元数据会写入 APK 的 `META-INF/xposed/{module.prop,java_init.list,scope.list}`。
-
-## 更新
-
-版本更新见 [GitHub Releases](https://github.com/hdusgns/eggy-frame-unlock/releases)。
-
-### v1.9 更新日志
-
-- **更新日志弹窗可收起/展开**：检测到新版本时，更新日志默认收起为 3 行；点「展开更新日志」后以固定高度显示，可上下滑动查看完整内容，再点「收起更新日志」收起。
-- **更新后首次打开自动显示更新日志**：更新到新版本后第一次打开 App，会自动弹出当前版本的更新日志（内置文本，离线也能看），每个版本只展示一次，全新安装不弹。
-- 内置更新日志为 v1.9/v1.8 全部更新内容。
-
-### v1.8 更新日志
-
-- **Shizuku 优先**：两个权限都可用时默认进入 Shizuku 页，载入/恢复也优先走 Shizuku；Shizuku 不可用时才回退 LSPosed。
-- **载入完成后不再自动打开蛋仔**：两条通道都回到 App 显示完成进度，并弹出 10 秒「载入完成，是否启动蛋仔？」确认框；点「启动蛋仔」才打开，「暂不启动」或超时都静默关闭、不打开蛋仔。恢复原版后也不自动打开蛋仔。
-- **倒计时放在「暂不启动（N）」按钮上**：倒计时结束的结果是不启动；「启动蛋仔」按钮为固定文字。
-- **确认弹窗重做**：彩色状态胶囊（正在运行/未运行、一致/对不上、会修改/不会修改或新建）逐条错峰动画；新增「当前由 Shizuku / LSPosed 进行载入（恢复）」通道说明；提示按通道区分：Shizuku 运行中「操作前会自动终止蛋仔派对。」、LSPosed 未运行「请手动打开蛋仔派对。」
-- **LSPosed 载入完成后自动回到 App**：模块在结束蛋仔进程前把 App 拉回前台，从桌面打开蛋仔也能看到完成进度与启动确认框。
-- 修复已是目标帧率时 Shizuku 载入仍会先结束蛋仔的问题（无改动不再结束蛋仔）。
-- 适配 Android 17 环境：官方 Shizuku 13.6.0 的授权列表异常，可按 README 使用支持 Android 17 的 Shizuku 分支。
 
 ## 致谢
 
